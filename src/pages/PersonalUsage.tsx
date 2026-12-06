@@ -2,8 +2,9 @@ import ModelUsageChart, { type ModelCost } from '@/components/ModelUsageChart'
 import UploadTokens from '@/components/UploadTokens'
 import RecentUsage from '@/components/RecentUsage'
 import { useEffect, useState } from 'react'
-import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js'
-import { Link } from 'react-router'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import useDashboardAuth from '../hooks/useDashboardAuth'
+import { Link, Navigate } from 'react-router'
 import './usage-dashboard.css'
 import UsageConnectionGuide from '@/components/UsageConnectionGuide'
 type Group = {model:string;provider:string;tool:string;requests:number;input:number|null;output:number|null}
@@ -35,76 +36,28 @@ function Workspace({client}:{client:SupabaseClient}) {
     </>}
   </>
 }
-export default function PersonalUsage(){
-  const [client,setClient]=useState<SupabaseClient|null>(null),[session,setSession]=useState<Session|null>(null),[ready,setReady]=useState(false),[message,setMessage]=useState(''),[busy,setBusy]=useState(false)
-  useEffect(()=>{let current=true;let stop:(()=>void)|undefined
-    const old=document.title;document.title='My usage | SurStor'
-    async function init(){try {const r=await fetch('/api/dashboard-config',{cache:'no-store'});if(!r.ok)throw Error();const cfg=await r.json();if(!current)return
-      const params = [new URLSearchParams(location.search), new URLSearchParams(location.hash.slice(1))]
-      const failed = params.some(p => p.has('error') || p.has('error_code'))
-      const returning = params.some(p => p.has('code'))
-      if (failed) history.replaceState(history.state, '', location.pathname)
-      const c=createClient(cfg.url,cfg.key,{auth:{flowType:'pkce',storageKey:'surstor-pilot-auth'}})
-      const {data}=c.auth.onAuthStateChange((event,s)=>{
-        if (!current) return
-        if (returning && event === 'INITIAL_SESSION') {
-          history.replaceState(history.state, '', location.pathname)
-        }
-        setSession(s)
-        setReady(true)
-      })
-      stop=()=>data.subscription.unsubscribe();setClient(c)
-    }catch{if(current){setReady(true);setMessage('Personal usage is not available on this deployment yet.')}}}
-    void init();return ()=>{current=false;stop?.();document.title=old}
-  },[])
-  const [register,setRegister]=useState(false)
-  const [email,setEmail]=useState('')
-  const [password,setPassword]=useState('')
-  const guest=Boolean(session?.user.is_anonymous)
-  const creating=register || guest
-  async function authenticate(e:React.FormEvent) {
-    e.preventDefault()
-    if (!client || busy) return
-    setBusy(true)
-    setMessage('')
-    try {
-      const credentials={email:email.trim(),password}
-      if (guest) {
-        const change=await client.auth.updateUser(credentials)
-        if(change.error) throw change.error
-        const login=await client.auth.signInWithPassword(credentials)
-        if(login.error) throw login.error
-      } else if (creating) {
-        const result=await client.auth.signUp(credentials)
-        if(result.error) throw result.error
-        if(!result.data.session) throw Error('Could not open your account. Try signing in.')
-      } else {
-        const result=await client.auth.signInWithPassword(credentials)
-        if(result.error) throw result.error
-      }
-      setPassword('')
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Could not complete sign-in. Please try again.')
-    } finally { setBusy(false) }
-  }
+export default function PersonalUsage() {
+  const { client, session, ready, error, callbackFailed, retry } = useDashboardAuth()
+  const [message, setMessage] = useState('')
+  useEffect(() => {
+    const previous = document.title
+    document.title = 'My usage | SurStor'
+    window.scrollTo(0, 0)
+    return () => { document.title = previous }
+  }, [])
+  if (ready && client && !session && !error) return <Navigate to={callbackFailed ? '/sign-in?error=callback' : '/sign-in'} replace />
+  const guest = Boolean(session?.user.is_anonymous)
   return <div className="usage-page">
     <header><Link to="/">SurStor</Link><Link to="/dashboard">View sample data</Link></header>
     <main><p className="usage-kicker">SURSTOR / PERSONAL WORKSPACE</p><h1>My usage</h1>
-      {!ready && <p>Loading your workspace…</p>}
-      {ready && client && (!session || guest) && <section className="usage-panel">
-        <h2>{guest ? 'Add a login to this workspace' : creating ? 'Create an account' : 'Sign in'}</h2>
-        {guest && <p>Add an email and password to keep your existing usage when you switch devices.</p>}
-        <form className="usage-filters usage-login" onSubmit={authenticate}>
-          <label>Email<input required type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)}/></label>
-          <label>Password<input required type="password" minLength={creating ? 8 : undefined} autoComplete={creating ? 'new-password' : 'current-password'} value={password} onChange={e=>setPassword(e.target.value)}/></label>
-          <button disabled={busy}>{busy ? 'Please wait…' : guest ? 'Save login' : creating ? 'Create account' : 'Sign in'}</button>
-          {!guest && <button type="button" disabled={busy} onClick={()=>{setRegister(!register);setMessage('')}}>{creating ? 'Use existing account' : 'Create an account'}</button>}
-        </form></section>}
+      {!ready && <p role="status">Loading your workspace…</p>}
+      {error && <section className="usage-panel"><p role="alert">{error}</p><button onClick={retry}>Try again</button><p><Link to="/sign-in">Go to sign in</Link></p></section>}
       {client && session && <>
-        {!guest && <div className="usage-filters"><span>{session.user.email}</span><button onClick={async()=>{const result=await client.auth.signOut({scope:'local'});setMessage(result.error?'Could not sign out.':'')}}>Sign out</button></div>}
+        {guest ? <section className="usage-panel"><h2>Keep your workspace</h2><p>Add a login to keep your existing usage when you switch devices.</p><Link to="/sign-up">Add email and password</Link></section>
+          : <div className="usage-filters"><span>{session.user.email}</span><button onClick={async () => { const result = await client.auth.signOut({ scope: 'local' }); setMessage(result.error ? 'Could not sign out. Please try again.' : '') }}>Sign out</button></div>}
         <UploadTokens client={client}/><Workspace key={session.user.id} client={client}/>
-
-    </>}
+      </>}
       <p role="status">{message}</p><UsageConnectionGuide/>
-    </main></div>
+    </main>
+  </div>
 }

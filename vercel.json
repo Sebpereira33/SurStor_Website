@@ -1,5 +1,7 @@
 {
   "rewrites": [
+    { "source": "/sign-in", "destination": "/index.html" },
+    { "source": "/sign-up", "destination": "/index.html" },
     { "source": "/dashboard/personal", "destination": "/index.html" },
     { "source": "/dashboard", "destination": "/index.html" },
     {

@@ -7,11 +7,14 @@ import UsageDashboard from './pages/UsageDashboard'
 
 import { lazy, Suspense } from 'react'
 const PersonalUsage = lazy(() => import('./pages/PersonalUsage'))
+const SignIn = lazy(() => import('./pages/SignIn'))
 
 export default function App() {
   return (
     <Routes>
       <Route path="/" element={<DashboardHome />} />
+      <Route path="/sign-in" element={<Suspense fallback={<p role="status">Loading sign-in…</p>}><SignIn /></Suspense>} />
+      <Route path="/sign-up" element={<Suspense fallback={<p role="status">Loading registration…</p>}><SignIn register /></Suspense>} />
       <Route path="/dashboard/personal" element={<Suspense fallback={<p role="status">Loading personal workspace…</p>}><PersonalUsage /></Suspense>} />
       <Route path="/dashboard" element={<UsageDashboard />} />
       <Route path="/enterprise" element={<Home />} />
