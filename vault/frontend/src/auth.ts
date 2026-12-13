@@ -8,7 +8,7 @@ export interface AuthSession {
   sessionExpiresAt: number | null;
   keyEnvelope: KeyEnvelope | null;
 }
-export interface TokenInfo { id: string; name: string; createdAt: number; expiresAt: number }
+export interface TokenInfo { scope?: string; id: string; name: string; createdAt: number; expiresAt: number }
 export class AuthError extends Error {
   constructor(message: string, readonly status?: number) { super(message); this.name = 'AuthError'; }
 }
@@ -91,6 +91,7 @@ export function createAuthClient(base = '/vault/', fetchRequest: typeof fetch = 
     logout: () => request<{ ok: boolean }>('logout', 'POST', {}, true, true),
     changePassword: (credentials: { currentAuthProof: string; authProof: string; keyEnvelope: KeyEnvelope }) => request<{ ok: boolean }>('password', 'POST', credentials),
     tokens: () => request<{ tokens: TokenInfo[] }>('tokens'),
+    createUploadKey: (name: string) => request<{ token: string; info: TokenInfo }>('upload-keys', 'POST', { name }),
     createToken: (name: string) => request<{ token: string; info: TokenInfo }>('tokens', 'POST', { name }),
     revokeToken: (id: string) => request<{ ok: boolean }>(`tokens/${encodeURIComponent(id)}`, 'DELETE', {}),
   };

@@ -83,7 +83,17 @@ export function createEncryptedApi(transport: SurStorApi, getKeys: () => VaultKe
     if (raw.id !== id || raw.metadata.cell2Id !== id || raw.contentFormat !== 'text'
       || (expectedTag && raw.metadata.sessionId !== expectedTag)) throw invalid();
     const envelope = parseEncryptedArtifact(raw.content);
-    const input = await decryptArtifact(snapshot.keys, envelope, raw.metadata.sessionId);
+    let input: StoreInput;
+    try {
+      input = await decryptArtifact(snapshot.keys, envelope, raw.metadata.sessionId);
+    } catch (error) {
+      // Bad agent ciphertext must not block the remaining records. Verification
+      // and export always demand a fresh authenticated read.
+      if (fresh || envelope.format !== 'surstor-upload/1') throw error;
+      active(snapshot);
+      return { id, content: '{"format":"surstor-usage/1","event":null}', contentFormat: 'text',
+        metadata: { ...raw.metadata, sessionId: 'upload:' + envelope.sessionTag } };
+    }
     active(snapshot);
     const artifact: Artifact = {
       id, content: input.content, contentFormat: 'text',
@@ -214,7 +224,8 @@ export function createEncryptedApi(transport: SurStorApi, getKeys: () => VaultKe
     },
     async exportSession(sessionId) {
       const snapshot = scope();
-      const requestedTag = (await tag(snapshot, sessionId))!;
+      const requestedTag = /^upload:[A-Za-z0-9_-]{43}$/.test(sessionId)
+        ? sessionId.slice(7) : (await tag(snapshot, sessionId))!;
       const bundle = await transport.exportSession(requestedTag);
       active(snapshot);
       if (bundle.sessionId !== requestedTag) throw invalid();

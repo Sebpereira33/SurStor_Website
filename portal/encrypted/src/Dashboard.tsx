@@ -1,3 +1,4 @@
+import { AgentKeys } from './AgentKeys';
 import logo from '../../../public/surstor-logo-transparent.png';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, BarChart3, FileUp, LockKeyhole, RefreshCw, ShieldCheck, UserRound } from 'lucide-react';
@@ -22,6 +23,7 @@ export default function Dashboard({ accountSession, authEpoch, suspended, onSign
   const [view, setView] = useState<'overview' | 'connect'>('overview');
   const [metric, setMetric] = useState<'tokens' | 'price'>('tokens');
   const [currency, setCurrency] = useState('USD'); const [kind, setKind] = useState('provider_reported');
+  const [session, setSession] = useState('');
   const [period, setPeriod] = useState('30'); const [tool, setTool] = useState('');
   const [staged, setStaged] = useState<UsageEvent[]>([]); const [notice, setNotice] = useState('');
   const [selected, setSelected] = useState<UsageRecord>(); const [verified, setVerified] = useState<{ id: string; message: string }>();
@@ -42,14 +44,27 @@ export default function Dashboard({ accountSession, authEpoch, suspended, onSign
     finally { if (active(g)) { running.current = false; setBusy(false); setProgress(''); } }
   }
   useEffect(() => {
-    generation.current++; running.current = false; setSnapshot(undefined); setStaged([]); setSelected(undefined); setAccount(false); setProgress(''); setTool(''); setCurrency('USD'); setNotice(''); setVerified(undefined); setError('');
+    generation.current++; running.current = false; setSnapshot(undefined); setStaged([]); setSelected(undefined); setAccount(false); setProgress(''); setTool(''); setSession(''); setCurrency('USD'); setNotice(''); setVerified(undefined); setError('');
     if (!suspended) void refresh();
     return () => { generation.current++; running.current = false; };
   }, [authEpoch, suspended]);
-  useEffect(() => { setEventPage(0); setSelected(undefined); setVerified(undefined); }, [period, tool, snapshot]);
+  useEffect(() => { setEventPage(0); setSelected(undefined); setVerified(undefined); }, [period, tool, session, snapshot]);
+
+  useEffect(() => {
+    if (suspended || account || selected || view !== 'overview' || !snapshot) return;
+    const timer = window.setInterval(async () => {
+      if (document.hidden || running.current) return;
+      const g = generation.current;
+      try {
+        const page = await api.list({ offset: 0, limit: 1 });
+        if (active(g) && page.total !== snapshot.artifacts) await refresh();
+      } catch { /* Explicit refresh displays errors and allows retry. */ }
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [authEpoch, suspended, account, selected, view, snapshot]);
 
   const records = useMemo(() => (snapshot?.records ?? []).filter(({ event: e }) =>
-    (!tool || e.integration === tool) && (period === 'all' || Date.parse(e.occurred_at) >= Date.now() - Number(period) * 86400000)), [snapshot, period, tool]);
+    (!session || session === e.session_id) && (!tool || e.integration === tool) && (period === 'all' || Date.parse(e.occurred_at) >= Date.now() - Number(period) * 86400000)), [snapshot, period, tool, session]);
   const groups = modelGroups(records);
   const currencies = [...new Set(records.flatMap(r => r.event.cost ? [r.event.cost.currency] : []))].sort();
   const selectedCurrency = currencies.includes(currency) ? currency : currencies[0] ?? 'USD';
@@ -126,12 +141,13 @@ export default function Dashboard({ accountSession, authEpoch, suspended, onSign
       {busy && <p role="status">{progress || 'Loading and authenticating encrypted records…'}</p>}
       {!!snapshot && (snapshot.conflicts.length > 0 || snapshot.invalid > 0) && <p className="usage-error" role="alert">{snapshot.conflicts.length} conflicting event IDs and {snapshot.invalid} invalid usage records are excluded from totals. Review your reporting source before relying on these figures.</p>}
       {view === 'connect' ? <section className="usage-connect">
+        {!suspended && <AgentKeys key={authEpoch}/>}
         <section><h2>Import a usage file</h2><p>Choose JSON or JSON Lines using the <a href="/vault/event-contract.md">usage event contract</a>. Include only usage metadata. Leave out prompts, responses and credentials.</p><label className="usage-file">Usage file<input ref={fileInput} type="file" accept=".json,.jsonl,.ndjson,application/json" disabled={busy} onChange={event => void chooseFile(event.target.files?.[0])}/></label><p className="usage-muted">Up to 1 MiB and 1,000 events per import. Checking a file does not upload it.</p>{staged.length > 0 && <div className="usage-import-review"><strong>{staged.length} valid, unique events ready</strong><p>Saving encrypts these records and adds them permanently to your workspace. Existing identical events are skipped.</p><button className="button primary" disabled={busy} onClick={() => void saveImport()}>Encrypt and save {staged.length} events</button><button className="button secondary" disabled={busy} onClick={() => setStaged([])}>Cancel import</button></div>}</section>
-        <section><h2>Report from your own tool</h2><p>The encrypted reporter uses the same Vault account. Enter your password locally. The reporter sends a login proof and encrypted records.</p><pre><code>{'python3 -m pip install "https://github.com/Sebpereira33/SurStor_Website/archive/refs/heads/main.zip#subdirectory=usage-bridge"\nsurstor-vault-report --url ' + window.location.origin + ' --username YOUR_USERNAME --check\nsurstor-vault-report --url ' + window.location.origin + ' --username YOUR_USERNAME --file usage.json'}</code></pre><p>Use Python 3.11 or newer. Replace YOUR_USERNAME and the file path. The reporter prompts for your password, verifies existing events, and skips identical retries. <a href="/vault/encrypted-usage.md">Read the setup and privacy notes</a>.</p><p>MCP alone does not measure usage. Export real counts from your tool. Input tokens must include cache reads and writes. Run the reporter for each file you want to import.</p></section>
+        <section><h2>Interactive file reporter</h2><p>The encrypted reporter uses the same Vault account. Enter your password locally. The reporter sends a login proof and encrypted records.</p><pre><code>{'python3 -m pip install "https://github.com/Sebpereira33/SurStor_Website/archive/refs/heads/main.zip#subdirectory=usage-bridge"\nsurstor-vault-report --url ' + window.location.origin + ' --username YOUR_USERNAME --check\nsurstor-vault-report --url ' + window.location.origin + ' --username YOUR_USERNAME --file usage.json'}</code></pre><p>Use Python 3.11 or newer. Replace YOUR_USERNAME and the file path. The reporter prompts for your password, verifies existing events, and skips identical retries. <a href="/vault/encrypted-usage.md">Read the setup and privacy notes</a>.</p><p>MCP alone does not measure usage. Export real counts from your tool. Input tokens must include cache reads and writes. Run the reporter for each file you want to import.</p></section>
         <section><h2>What stays private</h2><p>Model names, tool names, timestamps, counts, and costs are encrypted together. Charts are calculated in this tab after unlock. Signing out clears this view and its keys.</p><p>Usernames, record sizes, record counts, and request timing remain visible to the service. Keep your recovery code and encrypted key backup. An administrator cannot recover your client key.</p><a href="/vault/event-schema.json">Download event JSON Schema</a></section>
       </section> : <>
-        <div className="usage-filters"><label>Period<select value={period} onChange={e => setPeriod(e.target.value)}><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="all">All time</option></select></label><label>Tool<select value={tool} onChange={e => setTool(e.target.value)}><option value="">All tools</option>{[...new Set((snapshot?.records ?? []).map(r => r.event.integration))].sort().map(value => <option key={value}>{value}</option>)}</select></label><span>{snapshot ? `${number(snapshot.artifacts)} / 2,000 stored records · pilot capacity` : 'Unlock and refresh to load records'}</span></div>
-        {snapshot && records.length === 0 ? <section className="usage-empty"><BarChart3 size={34}/><h2>{snapshot.records.length ? 'No events match these filters.' : 'Your private usage starts here.'}</h2><p>{snapshot.records.length ? 'Choose another period or tool to see your activity.' : 'Import a usage file or connect the encrypted reporter. Your first event will appear here after it is saved.'}</p><button className="button primary" onClick={() => setView('connect')}>Connect & import</button></section> : snapshot && <>
+        <div className="usage-filters"><label>Period<select value={period} onChange={e => setPeriod(e.target.value)}><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="all">All time</option></select></label><label>Tool<select value={tool} onChange={e => setTool(e.target.value)}><option value="">All tools</option>{[...new Set((snapshot?.records ?? []).map(r => r.event.integration))].sort().map(value => <option key={value}>{value}</option>)}</select></label>{snapshot?.records.some(r => r.event.session_id) && <label>Session<select value={session} onChange={e => setSession(e.target.value)}><option value="">All sessions</option>{[...new Set(snapshot.records.map(r => r.event.session_id).filter(Boolean))].map(id => <option key={id} value={id}>{id?.slice(0,12)}</option>)}</select></label>}<span>{snapshot ? `${number(snapshot.artifacts)} / 2,000 stored records · pilot capacity` : 'Unlock and refresh to load records'}</span></div>
+        {snapshot && records.length === 0 ? <section className="usage-empty"><BarChart3 size={34}/><h2>{snapshot.records.length ? 'No events match these filters.' : 'Your private usage starts here.'}</h2><p>{snapshot.records.length ? 'Choose another period or tool to see your activity.' : 'Connect an agent or import a usage file. Your first event will appear here after it is saved.'}</p><button className="button primary" onClick={() => setView('connect')}>Connect & import</button></section> : snapshot && <>
           <dl className="usage-summary">
             <SummaryCount label="Requests" value={records.length}/>
             <SummaryCount label="Known input tokens" value={knownTotal(records, 'input_tokens')}/>

@@ -23,7 +23,7 @@ public final class EncryptedInput {
                 throw new IllegalArgumentException();
             AMap<?, ?> wire = object(PrivacyFilter.parse(string(args, "content")),
                 "format", "vaultId", "recordId", "sessionTag", "iv", "ciphertext");
-            if (!"surstor-e2e/1".equals(string(wire, "format"))) throw new IllegalArgumentException();
+            if (!Set.of("surstor-e2e/1", "surstor-upload/1").contains(string(wire, "format"))) throw new IllegalArgumentException();
             uuid(string(wire, "vaultId")); uuid(string(wire, "recordId"));
             String session = string(wire, "sessionTag"); binary(session, 32, 32);
             if (!session.equals(string(args, "sessionId"))) throw new IllegalArgumentException();
@@ -31,7 +31,7 @@ public final class EncryptedInput {
             binary(string(wire, "ciphertext"), 17, 65_552);
         } catch (Exception e) {
             // Keep untrusted input and parser diagnostics out of errors and logs.
-            throw new IllegalArgumentException("This vault accepts only validated surstor-e2e/1 ciphertext envelopes");
+            throw new IllegalArgumentException("This vault accepts only validated encrypted ciphertext envelopes");
         }
     }
 

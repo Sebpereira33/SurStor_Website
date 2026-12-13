@@ -44,6 +44,16 @@ test('real encrypted account imports, compares, verifies, locks and isolates usa
     await (await chooser).setFiles({ name: 'synthetic.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(batch)) });
     await page.getByRole('button', { name: `Encrypt and save ${batch.length} events` }).click();
   }
+  await page.getByRole('navigation').getByRole('button', { name: 'Connect & import' }).click();
+  await page.getByRole('button', { name: 'Generate API key' }).click();
+  const key = page.getByLabel('Upload-only API key');
+  await expect(key).toBeVisible();
+  expect((await key.inputValue()).split('.').length).toBe(3);
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(key).toHaveCount(0);
+  await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm revoke' }).click();
+  await expect(page.getByText('Active upload keys')).toHaveCount(0);
   await importEvents();
   await expect(page.getByRole('status').filter({ hasText: '2 events saved' })).toBeVisible();
   expect(wire).toHaveLength(2);

@@ -167,9 +167,9 @@ final class AccountGateway implements AutoCloseable {
                 finally { derivations.release(); }
                 clearCookie(x); reply(x, 200, Map.of("ok", true));
             }
-            case "/tokens" -> {
+            case "/tokens", "/upload-keys" -> {
                 requireBound(x, auth, true); exact(body, "name"); rate(writes, auth.user().id());
-                var issued = accounts.createApiToken(auth.user(), string(body, "name"));
+                var issued = accounts.createApiToken(auth.user(), string(body, "name"), route.equals("/upload-keys"));
                 reply(x, 201, Map.of("token", issued.secret(), "info", tokenBody(issued.info())));
             }
             default -> throw problem(404, "NOT_FOUND", "Route not found.");
@@ -205,12 +205,14 @@ final class AccountGateway implements AutoCloseable {
                     "serverInfo", Map.of("name", "surstor-encrypted-vault", "version", "1.0.0")));
             }
             case "ping" -> { exact(params); rpc(x, id, Map.of()); }
-            case "tools/list" -> { exact(params); rpc(x, id, Map.of("tools", toolDefinitions())); }
+            case "tools/list" -> { exact(params); rpc(x, id, Map.of("tools", toolDefinitions(auth.uploadOnly()))); }
             case "tools/call" -> {
                 exact(params, "name", "arguments"); String name = string(params, "name");
+                if (auth.uploadOnly() && !"surstor_store".equals(name))
+                    throw problem(403, "UPLOAD_ONLY", "This key can only submit encrypted usage.");
                 if (!TOOLS.contains(name)) throw problem(422, "TOOL_DENIED", "This operation is unavailable in encrypted vaults.");
                 Map<String, Object> args = object(params.get("arguments"));
-                validateArguments(name, args, auth.user());
+                validateArguments(name, args, auth.user(), auth.uploadOnly() ? bearer.substring(7) : null);
                 if (name.equals("surstor_store")) rate(writes, auth.user().id());
                 boolean exporting = name.equals("surstor_export");
                 if (exporting && !exports.tryAcquire()) throw problem(503, "BUSY", "Another export is running. Try again shortly.");
@@ -223,6 +225,10 @@ final class AccountGateway implements AutoCloseable {
                         throw problem(401, "AUTH_REQUIRED", "Your session has ended.");
                     if (!valid.apiToken()) requireBound(x, valid, true);
                     if (name.equals("surstor_store")) {
+                        if (valid.uploadOnly() && artifactCount(engine, Map.of("sessionId", args.get("sessionId"))) > 0) {
+                            engine.flush();
+                            return Map.of("accepted", true, "duplicate", true);
+                        }
                         tenants.requireCapacity(current.user());
                         if (artifactCount(engine, Map.of()) >= 2000 || artifactCount(engine, Map.of("sessionId", args.get("sessionId"))) >= 256)
                             throw problem(413, "CAPACITY", "Vault limit reached: 2000 records per account, 256 per session. Start a new session if needed.");
@@ -245,6 +251,7 @@ final class AccountGateway implements AutoCloseable {
                     // A successful save response is a durability boundary, not
                     // merely a request to the background persistence sweep.
                     if (name.equals("surstor_store")) engine.flush();
+                    if (valid.uploadOnly()) return Map.of("accepted", true, "duplicate", false);
                     return JSON.jvm(JSON.toString(value));
                 });
                 rpc(x, id, Map.of("content", List.of(Map.of("type", "text", "text", json(result))), "structuredContent", result, "isError", false));
@@ -264,14 +271,23 @@ final class AccountGateway implements AutoCloseable {
         return number.longValue();
     }
 
-    private void validateArguments(String name, Map<String, Object> args, AccountStore.User user) {
+    private void validateArguments(String name, Map<String, Object> args, AccountStore.User user, String uploadKey) {
         switch (name) {
             case "surstor_store" -> {
                 exact(args, "content", "contentType", "sessionId", "agentId");
                 if (!"text".equals(args.get("contentType")) || !"encrypted-client".equals(args.get("agentId"))) throw new IllegalArgumentException();
                 Map<String, Object> wire = object(parseJson(string(args, "content")));
                 exact(wire, "format", "vaultId", "recordId", "sessionTag", "iv", "ciphertext");
-                if (!"surstor-e2e/1".equals(wire.get("format"))) throw new IllegalArgumentException();
+                if (uploadKey == null) {
+                    if (!"surstor-e2e/1".equals(wire.get("format"))) throw new IllegalArgumentException();
+                } else {
+                    if (!"surstor-upload/1".equals(wire.get("format"))) throw new IllegalArgumentException();
+                    // Restrict retries to this key's opaque tag. Never accept a client-chosen history filter.
+                    String expected = Base64.getUrlEncoder().withoutPadding().encodeToString(HexFormat.of().parseHex(
+                        AccountCrypto.hashToken(string(wire, "recordId") + ":" + uploadKey)));
+                    if (!AccountCrypto.equal(expected, string(wire, "sessionTag"))) throw new IllegalArgumentException();
+                    binary(string(wire, "ciphertext"), 49, 32_768);
+                }
                 if (!object(JSON.jvm(accounts.envelope(user))).get("vaultId").equals(wire.get("vaultId"))) throw new IllegalArgumentException();
                 uuid(string(wire, "recordId")); binary(string(wire, "sessionTag"), 32, 32);
                 if (!wire.get("sessionTag").equals(args.get("sessionId"))) throw new IllegalArgumentException();
@@ -294,8 +310,8 @@ final class AccountGateway implements AutoCloseable {
         }
     }
 
-    private static List<Object> toolDefinitions() {
-        return TOOLS.stream().sorted().map(name -> {
+    private static List<Object> toolDefinitions(boolean uploadOnly) {
+        return TOOLS.stream().filter(n -> !uploadOnly || n.equals("surstor_store")).sorted().map(name -> {
             String op = name.substring(8);
             Map<String, Object> properties = new LinkedHashMap<>(); List<String> required = new ArrayList<>();
             switch (op) {
@@ -336,7 +352,7 @@ final class AccountGateway implements AutoCloseable {
         return Map.of("id", user.id(), "username", user.username(), "role", user.role(), "createdAt", user.createdAt());
     }
     private static Object tokenBody(AccountStore.ApiToken token) {
-        return Map.of("id", token.id(), "name", token.name(), "createdAt", token.createdAt(), "expiresAt", token.expiresAt());
+        return Map.of("id", token.id(), "name", token.name(), "createdAt", token.createdAt(), "expiresAt", token.expiresAt(), "scope", token.uploadOnly() ? "usage:write" : "vault");
     }
     private void requireOrigin(HttpExchange x) {
         if (!origin.equals(header(x, "Origin"))) throw problem(403, "ORIGIN_DENIED", "Request origin is not allowed.");

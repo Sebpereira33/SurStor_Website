@@ -5,11 +5,11 @@ import json
 import re
 import uuid
 MAX_BODY=16384
-FIELDS={"version","event_id","occurred_at","provider","model","integration","usage_source","usage_status","input_tokens","output_tokens","cache_read_tokens","cache_write_tokens","cost","project_id"}
+FIELDS={"version","event_id","occurred_at","provider","model","integration","usage_source","usage_status","input_tokens","output_tokens","cache_read_tokens","cache_write_tokens","cost","project_id","session_id"}
 COUNTS=("input_tokens","output_tokens","cache_read_tokens","cache_write_tokens")
 SOURCES={"provider_response","harness_event","inference_server","manual"}
 STATUSES={"reported","estimated","incomplete","unknown"}
-SECRET=re.compile(r"(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|Bearer|BEGIN.*KEY)",re.I)
+SECRET=re.compile(r"(?:ss[tu]_|sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|Bearer|BEGIN.*KEY)",re.I)
 class InvalidEvent(ValueError): pass
 
 def identifier(value):
@@ -19,10 +19,10 @@ def identifier(value):
 def canonical(value): return json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False)
 
 def validate(event):
-    if not isinstance(event,dict) or not set(event)<=FIELDS or not (FIELDS-{'project_id','cost','cache_read_tokens','cache_write_tokens'})<=set(event): raise InvalidEvent('Only documented metadata fields are accepted')
+    if not isinstance(event,dict) or not set(event)<=FIELDS or not (FIELDS-{'project_id','session_id','cost','cache_read_tokens','cache_write_tokens'})<=set(event): raise InvalidEvent('Only documented metadata fields are accepted')
     if type(event['version']) is not int or event['version']!=1: raise InvalidEvent('Unsupported version')
     out=dict(event)
-    for key in ('event_id','project_id'):
+    for key in ('event_id','project_id','session_id'):
         if key in out:
             if not isinstance(out[key],str): raise InvalidEvent(f'{key}: must be a UUID')
             try: out[key]=str(uuid.UUID(out[key]))
@@ -57,7 +57,7 @@ def validate(event):
 
 EVENT_SCHEMA={'type':'object','additionalProperties':False,
  'required':['version','event_id','occurred_at','provider','model','integration','usage_source','usage_status','input_tokens','output_tokens'],
- 'properties':{'version':{'type':'integer','const':1},'event_id':{'type':'string','format':'uuid'},'project_id':{'type':'string','format':'uuid'},'occurred_at':{'type':'string','format':'date-time'},
+ 'properties':{'version':{'type':'integer','const':1},'event_id':{'type':'string','format':'uuid'},'session_id':{'type':'string','format':'uuid'},'project_id':{'type':'string','format':'uuid'},'occurred_at':{'type':'string','format':'date-time'},
  **{k:{'type':'string','maxLength':128} for k in ('provider','model','integration')},
  'usage_source':{'type':'string','enum':sorted(SOURCES)},'usage_status':{'type':'string','enum':sorted(STATUSES)},
  **{k:{'type':['integer','null'],'minimum':0,'maximum':1000000000} for k in COUNTS},

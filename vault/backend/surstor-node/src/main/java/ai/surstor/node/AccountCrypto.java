@@ -57,6 +57,11 @@ final class AccountCrypto {
             a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
     }
 
+    static String uploadDigest(byte[] masterKey, String token) {
+        // Earlier deployments only recognize SHA-256(token). Rollback must fail closed.
+        return HexFormat.of().formatHex(hmac(masterKey, "surstor/agent-credential/v1:" + token));
+    }
+
     static String csrfToken(byte[] masterKey, String sessionToken) {
         byte[] derived = hmac(masterKey, "surstor/account-csrf-key/v1");
         try {

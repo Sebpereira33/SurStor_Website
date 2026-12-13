@@ -1,0 +1,15 @@
+.agent-keys form,.agent-line,.agent-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.agent-keys form{align-items:end;margin:20px 0}
+.agent-keys label{display:grid;gap:6px;font-size:14px;font-weight:600;flex:1 1 185px;min-width:0}
+.agent-keys input,.agent-keys select{min-width:0;width:100%;background:#fff;color:#153e32;border:1px solid #9cae9e;border-radius:8px;padding:10px 12px;font:inherit;min-height:44px}
+.agent-keys h3{font:600 19px var(--heading);margin:22px 0 8px}
+.agent-secret{background:#e2efd2;border:1px solid #adca93;border-radius:12px;padding:18px}
+.agent-line{margin:10px 0}
+.agent-line input,.agent-line pre{flex:1 1 300px;min-width:0}
+.agent-keys pre{margin:0;padding:14px;color:#153e32}
+.agent-keys code,.agent-keys p,.agent-row strong{overflow-wrap:anywhere}
+.agent-keys a{text-decoration:underline}
+.agent-row{padding:14px 0;border-top:1px solid #c7d2c4}
+.agent-row div{margin-right:auto;min-width:0}
+.agent-row small{display:block;color:#48614f}
+.agent-keys .button{min-height:44px}

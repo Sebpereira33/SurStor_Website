@@ -49,6 +49,20 @@ def main():
     client.close()
     reopened = VaultClient(URL); reopened.login(username, password)
     assert reopened.upload([event]) == {'saved': 0, 'skipped': 1}
+    from surstor_vault.agent import Agent, X25519PrivateKey
+    public = X25519PrivateKey.from_private_bytes(reopened.agent_seed).public_key().public_bytes_raw()
+    token = reopened.request('api/auth/upload-keys', {'name':'Codex test'})['token']
+    agent = Agent('.'.join([token, reopened.keys[0], encode(public)]), URL)
+    assert 'Connected' in agent.check()
+    reported = {**event, 'event_id': str(uuid.uuid4()), 'model':'agent-upload-test',
+                'session_id': str(uuid.uuid4()), 'integration':'codex'}
+    assert agent.report(reported) == 'Usage recorded.'
+    assert agent.report(reported) == 'Already reported.'
+    try: agent.client.tool('surstor_list', {})
+    except VaultError as error: assert '403' in str(error)
+    else: raise AssertionError('Upload key could read history')
+    assert reopened.upload([reported]) == {'saved':0,'skipped':1}
+    assert reopened.tool('surstor_list', {})['total'] == 2
     reopened.close()
     other_username = 'other-' + uuid.uuid4().hex[:12]
     register(other_username, password)

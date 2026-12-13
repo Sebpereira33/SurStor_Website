@@ -120,6 +120,30 @@ class AccountGatewayTest {
         }
     }
 
+    @Test void agentKeysCanOnlyAppendCiphertext() throws Exception {
+        try (Fixture f = new Fixture()) {
+            Client alice = f.register("alice");
+            Response issued = f.request("POST", "/vault/api/auth/upload-keys", Map.of("name", "Laptop"), alice.headers());
+            assertEquals(201, issued.status);
+            String token = (String) issued.json().get("token");
+            var info = (Map<?, ?>) issued.json().get("info");
+            assertEquals("usage:write", info.get("scope"));
+            var bearer = Map.of("Authorization", "Bearer " + token);
+            Response tools = f.request("POST", "/vault/mcp", rpc("tools/list", Map.of()), bearer);
+            assertEquals(200, tools.status);
+            assertTrue(tools.body.contains("surstor_store"));
+            assertFalse(tools.body.contains("surstor_list"));
+            for (String tool : List.of("surstor_list","surstor_export","surstor_retrieve","surstor_sessions","surstor_verify")) {
+                assertEquals(403, f.request("POST", "/vault/mcp", rpc("tools/call", Map.of("name", tool, "arguments", Map.of())), bearer).status);
+            }
+            assertEquals(401, f.request("GET", "/vault/api/auth/tokens", null, bearer).status);
+            assertEquals(401, f.request("POST", "/vault/mcp", rpc("tools/list", Map.of()),
+                Map.of("Authorization", "Bearer " + token.replace("ssu_", "sst_"))).status);
+            assertEquals(200, f.request("DELETE", "/vault/api/auth/tokens/" + info.get("id"), Map.of(), alice.headers()).status);
+            assertEquals(401, f.request("POST", "/vault/mcp", rpc("tools/list", Map.of()), bearer).status);
+        }
+    }
+
     @Test void bearerCredentialsAreScopedAndGenericToolsOrPlaintextNeverReachTenants() throws Exception {
         try (Fixture f = new Fixture()) {
             Client alice = f.register("alice"); Client bob = f.register("bob");

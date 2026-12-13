@@ -81,6 +81,8 @@ class VaultClient:
             error.close()
             if status == 429 and path == 'mcp' and body.get('params', {}).get('name') == 'surstor_store':
                 raise WriteLimited() from None
+            if status == 401 and 'Authorization' in self.bound:
+                raise VaultError('Upload key rejected (401). Check for expiration or revocation.') from None
             if status == 401:
                 raise VaultError('Authentication failed. Check your Vault username and password.') from None
             raise VaultError(f'Vault request failed (HTTP {status}). A save may already exist; rerun the reporter to check before retrying.') from None
@@ -108,6 +110,7 @@ class VaultClient:
             decode(envelope['password']['iv'], 12), decode(envelope['password']['ciphertext'], 48),
             f'surstor/e2e/key/v1|{vault_id}|password'.encode())
         self.bound = {'X-CSRF-Token': session['csrfToken'], 'X-SurStor-Account': session['user']['id']}
+        self.agent_seed = derive(root, vault_id, 'surstor/agent/recipient/v1')
         self.keys = (vault_id, derive(root, vault_id, 'surstor/e2e/content/v1'), derive(root, vault_id, 'surstor/e2e/session/v1'))
 
     def tool(self, name, args):
@@ -137,10 +140,13 @@ class VaultClient:
         if record['metadata']['cell2Id'] != expected_id:
             raise VaultError('Record identity failed authentication.')
         wire = json.loads(record['content'])
-        if set(wire) != {'format', 'vaultId', 'recordId', 'sessionTag', 'iv', 'ciphertext'} or wire['format'] != 'surstor-e2e/1' or wire['vaultId'] != self.keys[0] or record['metadata']['sessionId'] != wire['sessionTag']:
+        if set(wire) != {'format', 'vaultId', 'recordId', 'sessionTag', 'iv', 'ciphertext'} or wire['format'] not in ('surstor-e2e/1','surstor-upload/1') or wire['vaultId'] != self.keys[0] or record['metadata']['sessionId'] != wire['sessionTag']:
             raise VaultError('Record identity failed authentication.')
         if str(uuid.UUID(wire['recordId'])) != wire['recordId']:
             raise VaultError('Invalid record identifier.')
+        if wire['format'] == 'surstor-upload/1':
+            from .agent import open_upload
+            return {'content':canonical({'format':'surstor-usage/1', 'event':open_upload(wire, self.agent_seed)})}
         aad = f"surstor/e2e/artifact/v1|{wire['vaultId']}|{wire['recordId']}|{wire['sessionTag']}".encode()
         payload = json.loads(AESGCM(self.keys[1]).decrypt(decode(wire['iv'], 12), decode(wire['ciphertext']), aad))
         expected = encode(hmac.new(self.keys[2], payload['sessionId'].encode(), hashlib.sha256).digest())

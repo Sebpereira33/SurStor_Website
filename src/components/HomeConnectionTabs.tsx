@@ -4,6 +4,18 @@ import { ArrowUpRight, Check, Terminal, FileUp } from 'lucide-react'
 
 const options = [
   {
+    id: 'agent', name: 'Agent', icon: Terminal, status: 'Automatic hooks', automatic: true,
+    title: 'Connect an agent.',
+    description: 'Send usage from Claude Code or Codex after each turn. Cursor and Claude Desktop can report measured counts through MCP.',
+    steps: [
+      ['Generate an API key', 'Open Connect & import and choose your tool. Each key can only upload usage.'],
+      ['Install the connector', 'Follow the terminal instructions. Paste the key at the hidden prompt and restart your tool.'],
+      ['Check your dashboard', 'Run a model request. The dashboard checks for new records every 30 seconds while open.'],
+    ],
+    note: 'The connector encrypts usage locally. It never sends prompts, responses or your dashboard password.',
+    action: 'Open workspace',
+  },
+  {
     id: 'file', name: 'Usage file', icon: FileUp, status: 'Browser import', automatic: false,
     title: 'Bring your usage history.',
     description: 'Import JSON or JSON Lines containing real counts from your model provider or local runtime.',

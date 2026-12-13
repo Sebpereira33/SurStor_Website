@@ -10,8 +10,8 @@ export interface WrappedKey { iv: string; ciphertext: string }
 export interface PasswordKdf { name: 'PBKDF2-SHA256'; iterations: 600000; salt: string }
 export interface KeyEnvelope { version: 1; vaultId: string; kdf: PasswordKdf; password: WrappedKey; recovery: WrappedKey }
 export interface Challenge { version: 1; vaultId: string; kdf: PasswordKdf }
-export interface VaultKeys { vaultId: string; contentKey: CryptoKey; sessionKey: CryptoKey }
-export interface EncryptedArtifact { format: 'surstor-e2e/1'; vaultId: string; recordId: string; sessionTag: string; iv: string; ciphertext: string }
+export interface VaultKeys { vaultId: string; contentKey: CryptoKey; sessionKey: CryptoKey; uploadRoot: CryptoKey }
+export interface EncryptedArtifact { format: 'surstor-e2e/1' | 'surstor-upload/1'; vaultId: string; recordId: string; sessionTag: string; iv: string; ciphertext: string }
 
 function invalid(): never { throw new Error('Encrypted data could not be authenticated. It may be damaged or belong to another vault.'); }
 function object(value: unknown): Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid(); return value as Record<string, unknown>; }
@@ -52,10 +52,11 @@ async function hkdfProof(raw: Bytes, vaultId: string, label: string): Promise<st
   return encode(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: encoder.encode(vaultId), info: encoder.encode(label) }, base, 256));
 }
 async function vaultKeys(raw: Bytes, vaultId: string): Promise<VaultKeys> {
-  const [contentKey, sessionKey] = await Promise.all([
+  const [contentKey, sessionKey, uploadRoot] = await Promise.all([
     hkdfKey(raw, vaultId, 'surstor/e2e/content/v1', 'AES-GCM', ['encrypt', 'decrypt']),
     hkdfKey(raw, vaultId, 'surstor/e2e/session/v1', 'HMAC', ['sign']),
-  ]); return { vaultId, contentKey, sessionKey };
+    crypto.subtle.importKey('raw', raw, 'HKDF', false, ['deriveBits']),
+  ]); return { vaultId, contentKey, sessionKey, uploadRoot };
 }
 function passwordLength(password: string) { if (password.length < 12 || password.length > 128) throw new Error('Use a password between 12 and 128 characters.'); }
 export async function passwordCredentials(password: string, value: Challenge): Promise<{ authProof: string; wrappingKey: CryptoKey }> {
@@ -118,7 +119,7 @@ function storeInput(value: unknown): StoreInput {
 export function parseEncryptedArtifact(value: string): EncryptedArtifact {
   let raw: Record<string, unknown>; try { raw = object(JSON.parse(value)); } catch { return invalid(); }
   exact(raw, ['format', 'vaultId', 'recordId', 'sessionTag', 'iv', 'ciphertext']);
-  if (raw.format !== 'surstor-e2e/1') invalid(); uuid(raw.vaultId); uuid(raw.recordId); decode(raw.sessionTag, 32); decode(raw.iv, 12);
+  if (raw.format !== 'surstor-e2e/1' && raw.format !== 'surstor-upload/1') invalid(); uuid(raw.vaultId); uuid(raw.recordId); decode(raw.sessionTag, 32); decode(raw.iv, 12);
   const bytes = decode(raw.ciphertext); if (bytes.length < 17 || bytes.length > MAX_PLAINTEXT + 16) invalid();
   return raw as unknown as EncryptedArtifact;
 }
@@ -129,9 +130,52 @@ export async function encryptArtifact(keys: VaultKeys, value: StoreInput): Promi
   try { return { format: 'surstor-e2e/1', vaultId: keys.vaultId, recordId, sessionTag: tag, iv: encode(iv), ciphertext: encode(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(`surstor/e2e/artifact/v1|${keys.vaultId}|${recordId}|${tag}`), tagLength: 128 }, keys.contentKey, plaintext)) }; }
   finally { plaintext.fill(0); }
 }
+// Derive a stable recipient lazily, so logins without agent uploads still work
+// on platforms without X25519 support.
+const recipients = new WeakMap<VaultKeys, Promise<{ privateKey: CryptoKey; publicKey: string }>>();
+async function recipient(keys: VaultKeys) {
+  const cached = recipients.get(keys);
+  if (cached) return cached;
+  const create = async () => {
+    const seed = new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256',
+      salt: encoder.encode(keys.vaultId), info: encoder.encode('surstor/agent/recipient/v1') }, keys.uploadRoot, 256));
+    // RFC 8410 PKCS#8 prefix for the 32-byte X25519 private key.
+    const der = new Uint8Array([48,46,2,1,0,48,5,6,3,43,101,110,4,34,4,32,...seed]);
+    try {
+      const key = await crypto.subtle.importKey('pkcs8', der, 'X25519', true, ['deriveBits']);
+      const { x } = await crypto.subtle.exportKey('jwk', key);
+      decode(x, 32);
+      return { publicKey: x!, privateKey: await crypto.subtle.importKey('pkcs8', der, 'X25519', false, ['deriveBits']) };
+    } finally { seed.fill(0); der.fill(0); }
+  };
+  const pending = create();
+  recipients.set(keys, pending);
+  return pending;
+}
+export async function uploadRecipient(keys: VaultKeys) {
+  try { return (await recipient(keys)).publicKey; }
+  catch { throw new Error('To use agent keys, open this dashboard in a browser with X25519 support.'); }
+}
+async function openUpload(keys: VaultKeys, envelope: EncryptedArtifact): Promise<StoreInput> {
+  const bytes = decode(envelope.ciphertext);
+  const peer = await crypto.subtle.importKey('raw', bytes.slice(0, 32), 'X25519', false, []);
+  const secret = new Uint8Array(await crypto.subtle.deriveBits({ name: 'X25519', public: peer }, (await recipient(keys)).privateKey, 256));
+  const aad = ['surstor-upload/1', keys.vaultId, envelope.recordId, envelope.sessionTag, encode(bytes.slice(0,32))].join('|');
+  try {
+    const key = await hkdfKey(secret, keys.vaultId, aad, 'AES-GCM', ['decrypt']);
+    const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: decode(envelope.iv,12),
+      additionalData: encoder.encode(aad) }, key, bytes.slice(32)));
+    try {
+      const event = object(JSON.parse(decoder.decode(plain)));
+      return { content: JSON.stringify({ format: 'surstor-usage/1', event }), contentType: 'tool-result',
+        sessionId: 'upload:' + envelope.sessionTag, agentId: 'encrypted-client' };
+    } finally { plain.fill(0); }
+  } finally { secret.fill(0); }
+}
 export async function decryptArtifact(keys: VaultKeys, value: EncryptedArtifact, outerSessionTag: string): Promise<StoreInput> {
   const envelope = parseEncryptedArtifact(JSON.stringify(value));
   if (envelope.vaultId !== keys.vaultId || envelope.sessionTag !== outerSessionTag) invalid();
+  if (envelope.format === 'surstor-upload/1') return openUpload(keys, envelope);
   let plaintext: Bytes;
   try { plaintext = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: decode(envelope.iv, 12), additionalData: encoder.encode(`surstor/e2e/artifact/v1|${keys.vaultId}|${envelope.recordId}|${envelope.sessionTag}`), tagLength: 128 }, keys.contentKey, decode(envelope.ciphertext))); } catch { return invalid(); }
   try { const input = storeInput(JSON.parse(decoder.decode(plaintext))); if (await sessionTag(keys, input.sessionId!) !== envelope.sessionTag) invalid(); return input; } catch { return invalid(); } finally { plaintext.fill(0); }

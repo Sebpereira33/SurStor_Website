@@ -64,8 +64,12 @@ public final class AccountStore implements AutoCloseable {
         @Override public byte[] seed() { return seed.clone(); }
     }
     public record Session(User user, String token, String csrfToken, long expiresAt) {}
-    public record Authenticated(User user, String sessionId, String csrfToken, long expiresAt, boolean apiToken) {}
-    public record ApiToken(String id, String name, long createdAt, long expiresAt) {}
+    public record Authenticated(User user, String sessionId, String csrfToken, long expiresAt, boolean apiToken) {
+        boolean uploadOnly() { return apiToken && UUID.fromString(sessionId).version() == 8; }
+    }
+    public record ApiToken(String id, String name, long createdAt, long expiresAt) {
+        boolean uploadOnly() { return UUID.fromString(id).version() == 8; }
+    }
     public record IssuedApiToken(ApiToken info, String secret) {}
     public static final class EncryptionException extends IOException {
         public EncryptionException(String message) { super(message); }
@@ -215,9 +219,12 @@ public final class AccountStore implements AutoCloseable {
 
     /** Bearer authentication for separately revocable personal API credentials. */
     public synchronized Authenticated authenticateApiToken(String token) {
-        requireOpen(); String hash = tokenHash(token);
+        requireOpen();
+        if (token == null || !token.matches("ss[tu]_[A-Za-z0-9_-]{43}")) return null;
+        boolean upload = token.startsWith("ssu_");
+        String hash = upload ? AccountCrypto.uploadDigest(masterKey, token) : tokenHash(token);
         StoredApiToken stored = hash == null ? null : state.tokens.get(hash);
-        if (stored == null || stored.info.expiresAt <= now()) return null;
+        if (stored == null || stored.info.uploadOnly() != upload || stored.info.expiresAt <= now()) return null;
         Account account = state.accounts.get(stored.userId);
         return account == null ? null : new Authenticated(account.user, stored.info.id, null, stored.info.expiresAt, true);
     }
@@ -291,15 +298,22 @@ public final class AccountStore implements AutoCloseable {
     }
 
     public synchronized IssuedApiToken createApiToken(User user, String name) throws IOException {
+        return createApiToken(user, name, false);
+    }
+
+    public synchronized IssuedApiToken createApiToken(User user, String name, boolean upload) throws IOException {
         requireOpen(); Account account = account(user);
         if (name == null || name.isBlank() || name.length() > 80 || name.chars().anyMatch(Character::isISOControl))
             throw new IllegalArgumentException("Token name must contain 1–80 printable characters");
         State next = cleanCopy();
         if (next.tokens.size() >= MAX_API_TOKENS || next.tokens.values().stream().filter(t -> t.userId.equals(user.id)).count() >= 32)
             throw new IllegalArgumentException("API token limit reached");
-        String token = AccountCrypto.token("sst_");
-        ApiToken info = new ApiToken(UUID.randomUUID().toString(), name.strip(), now(), now() + API_TOKEN_TTL);
-        next.tokens.put(AccountCrypto.hashToken(token), new StoredApiToken(info, account.user.id));
+        String token = AccountCrypto.token(upload ? "ssu_" : "sst_");
+        // v4 = legacy client. Reserve custom UUIDv8 for upload keys in the existing registry format.
+        String id = UUID.randomUUID().toString();
+        if (upload) id = id.substring(0, 14) + "8" + id.substring(15);
+        ApiToken info = new ApiToken(id, name.strip(), now(), now() + API_TOKEN_TTL);
+        next.tokens.put(upload ? AccountCrypto.uploadDigest(masterKey, token) : AccountCrypto.hashToken(token), new StoredApiToken(info, account.user.id));
         commit(next); return new IssuedApiToken(info, token);
     }
 

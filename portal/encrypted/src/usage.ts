@@ -8,7 +8,7 @@ export type UsageEvent = {
   usage_source: 'provider_response' | 'harness_event' | 'inference_server' | 'manual';
   usage_status: 'reported' | 'estimated' | 'incomplete' | 'unknown';
   input_tokens: number | null; output_tokens: number | null;
-  cache_read_tokens: number | null; cache_write_tokens: number | null; project_id?: string; cost: Cost | null;
+  cache_read_tokens: number | null; cache_write_tokens: number | null; session_id?: string; project_id?: string; cost: Cost | null;
 };
 export type UsageRecord = { event: UsageEvent; artifact: Artifact };
 export type Snapshot = { records: UsageRecord[]; duplicates: number; conflicts: string[]; invalid: number; artifacts: number };
@@ -22,6 +22,7 @@ export function validateEvent(input: unknown): UsageEvent {
   const fraction = (/\.(\d+)/.exec(e.occurred_at)?.[1] ?? '').padEnd(6, '0');
   return {
     ...e, event_id: e.event_id.toLowerCase(),
+    ...(e.session_id ? { session_id: e.session_id.toLowerCase() } : {}),
     ...(e.project_id ? { project_id: e.project_id.toLowerCase() } : {}),
     occurred_at: new Date(e.occurred_at).toISOString().slice(0, 19) + '.' + fraction + 'Z',
     cache_read_tokens: e.cache_read_tokens ?? null, cache_write_tokens: e.cache_write_tokens ?? null,
@@ -36,7 +37,7 @@ export function decimal(value: bigint): string { return `${value / 1000000n}.${(
 export function fingerprint(e: UsageEvent): string {
   // Fixed order, including nested cost, independent of the sender's JSON key order.
   return JSON.stringify([e.version, e.event_id, e.occurred_at, e.provider, e.model, e.integration, e.usage_source,
-    e.usage_status, e.input_tokens, e.output_tokens, e.cache_read_tokens, e.cache_write_tokens, e.project_id ?? null,
+    e.usage_status, e.input_tokens, e.output_tokens, e.cache_read_tokens, e.cache_write_tokens, e.project_id ?? null, e.session_id ?? null,
     e.cost && [e.cost.amount, e.cost.currency, e.cost.kind, e.cost.pricing_version]]);
 }
 export function storeInput(event: UsageEvent): StoreInput {
