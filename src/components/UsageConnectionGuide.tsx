@@ -1,6 +1,7 @@
 import { Link } from 'react-router'
-const wheel='https://www.surstor.net/downloads/surstor_usage_mcp-0.2.0-py3-none-any.whl'
-const config=JSON.stringify({mcpServers:{'surstor-usage':{command:'surstor-usage-mcp',args:[],env:{SURSTOR_USAGE_TOKEN:'<upload token>'}}}},null,2)
+const origin = window.location.origin
+const wheel = origin + '/downloads/surstor_usage_mcp-0.2.0-py3-none-any.whl'
+const config=JSON.stringify({mcpServers:{'surstor-usage':{command:'surstor-usage-mcp',args:[],env:{SURSTOR_USAGE_URL:origin,SURSTOR_USAGE_TOKEN:'<upload token>'}}}},null,2)
 const example={version:1,event_id:'<new UUID per model request>',occurred_at:'<actual ISO timestamp with timezone>',provider:'anthropic',model:'claude-example',integration:'my-agent',usage_source:'provider_response',usage_status:'reported',input_tokens:140,output_tokens:20,cache_read_tokens:30,cache_write_tokens:10,cost:{amount:'0.001200',currency:'USD',kind:'provider_reported',pricing_version:null}}
 export default function UsageConnectionGuide() {
  return <section className="usage-panel usage-guide" aria-labelledby="agent-guide">
@@ -14,9 +15,9 @@ export default function UsageConnectionGuide() {
   <p><a href={wheel}>Download bridge 0.2.0</a></p>
   <details><summary>Set your token and check the connection</summary>
    <p>In PowerShell, enter the token in a hidden prompt. This sets it for this shell and tools launched from it.</p>
-   <pre><code>{'$secureToken = Read-Host "SurStor upload token" -AsSecureString\n$env:SURSTOR_USAGE_TOKEN = [System.Net.NetworkCredential]::new("", $secureToken).Password\nsurstor-usage-mcp --check'}</code></pre>
+   <pre><code>{"$env:SURSTOR_USAGE_URL = '" + origin + "'\n" + '$secureToken = Read-Host "SurStor upload token" -AsSecureString\n$env:SURSTOR_USAGE_TOKEN = [System.Net.NetworkCredential]::new("", $secureToken).Password\nsurstor-usage-mcp --check'}</code></pre>
    <p>In Bash, use a hidden prompt.</p>
-   <pre><code>{'read -rs -p "SurStor upload token: " SURSTOR_USAGE_TOKEN\nexport SURSTOR_USAGE_TOKEN\nsurstor-usage-mcp --check'}</code></pre>
+   <pre><code>{"export SURSTOR_USAGE_URL='" + origin + "'\n" + 'read -rs -p "SurStor upload token: " SURSTOR_USAGE_TOKEN\nexport SURSTOR_USAGE_TOKEN\nsurstor-usage-mcp --check'}</code></pre>
    <p>Expect “Upload token valid. Connection OK.” The check creates no usage event. Revoke a lost token in the dashboard.</p>
   </details>
   <details><summary>Claude Code — automatic usage</summary>
@@ -28,11 +29,11 @@ export default function UsageConnectionGuide() {
   <details><summary>Cursor — local MCP</summary><p>Add this server to <code>~/.cursor/mcp.json</code>, replacing the token placeholder in your local settings. If the command is not found, use its absolute installed path.</p><pre><code>{config}</code></pre><p>Restart or reload MCP. Your agent must call surstor_report_usage with actual per-request counts. Automatic Cursor telemetry collection is not included.</p></details>
   <details><summary>Claude Desktop — local MCP</summary><p>Open Settings → Developer → Edit Config and merge this server into <code>claude_desktop_config.json</code>. Use the absolute installed command path if the desktop app cannot find it.</p><pre><code>{config}</code></pre><p>Restart Claude Desktop. Available tools are surstor_report_usage, surstor_flush_usage and surstor_check_connection. Reporting requires actual counts supplied by your tool or collector.</p></details>
   <details><summary>Your own agent — HTTPS</summary>
-   <pre><code>{'POST https://www.surstor.net/api/events\nAuthorization: Bearer <upload token>\nContent-Type: application/json'}</code></pre>
+   <pre><code>{'POST '+origin+'/api/events\nAuthorization: Bearer <upload token>\nContent-Type: application/json'}</code></pre>
    <p>Send one event per completed model request. Replace the UUID and timestamp placeholders. The numbers below are synthetic examples.</p>
    <pre><code>{JSON.stringify(example,null,2)}</code></pre>
    <p>For unknown usage, set usage_status to unknown, all token counts to null, and cost to null. Retry with the original event_id.</p>
-   <p>Check credentials first with <code>POST https://www.surstor.net/api/check-connection</code>, the same Authorization header and an empty JSON object.</p>
+   <p>Check credentials first with <code>POST {origin}/api/check-connection</code>, the same Authorization header and an empty JSON object.</p>
   </details>
   <details><summary>Full event contract and allowed values</summary>
    <p><a href="/downloads/event-contract.md">Download field reference</a> · <a href="/downloads/event-schema.json">Download JSON Schema</a></p>

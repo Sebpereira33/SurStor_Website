@@ -12,8 +12,9 @@ Update the installation panel and this note together when changing versions.
 
 ## Website versions
 
-- `/` and `/local-memory`: green local-memory website, focused on switching models while
-  preserving saved outputs, with an illustrative model-comparison demo.
+- `/` opens the dashboard homepage. `/dashboard` shows sample usage.
+- `/sign-in` and `/sign-up` lead to `/dashboard/personal` for a user's Supabase workspace.
+- `/local-memory` shows the local-memory website and model-comparison demo.
 - `/enterprise`: original enterprise website.
 
 Configure the host to serve `index.html` for application routes such as
@@ -33,6 +34,18 @@ Run `npm ci`, then `npm run dev` from the repository root.
 Enterprise color studies are available at `/enterprise?palette=forest`,
 `/enterprise?palette=midnight`, or `/enterprise?palette=plum`. The public homepage
 uses the green theme.
+
+## Softa Hosting
+
+The [version 2 contract](softa-hosting.yaml) builds this repository for **SurStor_Dashboard**.
+One stateless Node service serves the Vite build, direct links and all four API handlers.
+The website still uses Supabase for sign-in and persistent usage data. No Vault code,
+local database or separate worker is required. The installation instructions use the
+current site's address so a preview can report to its own API.
+
+Read the [deployment checklist](docs/softa-deployment.md) and the
+[original Softa project guide](docs/SOFTA_HOSTING.md) before releasing. The organization
+must check the contract in the panel before pushing to `main`.
 
 ## Template reference
 

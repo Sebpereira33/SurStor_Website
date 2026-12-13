@@ -1,0 +1,19 @@
+version: 2
+branch: main
+builds:
+  - name: website
+    context: .
+    dockerfile: Dockerfile
+    target: runtime
+    args:
+      APP_VERSION: commit
+services:
+  - name: web
+    image: website
+    port: 8080
+    replicas: 2
+    resources:
+      cpu: 250m
+      memory: 256Mi
+    ready:
+      http: /healthz
