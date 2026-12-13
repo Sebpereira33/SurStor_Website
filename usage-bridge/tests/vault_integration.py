@@ -75,7 +75,8 @@ def main():
         else: raise AssertionError('Incorrect credential accepted')
     denied(remote, 'mcp', 401)
     denied(agent.client, 'api/usage-mcp', 401)
-    denied(reopened, 'api/usage-mcp', 401)
+    # VaultClient translates cookie-based 401 responses into its login error.
+    denied(reopened, 'api/usage-mcp', 'Authentication failed.')
     tampered = VaultClient(URL)
     tampered.bound = {'Authorization':'Bearer ' + simple_token.split('.')[0] + '.' + encode(os.urandom(32))}
     denied(tampered, 'api/usage-mcp', 401)
