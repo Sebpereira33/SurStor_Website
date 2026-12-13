@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/healthz",
+      "destination": "https://surstor-dashboard-surstor.testing.lt/healthz"
+    },
+    {
       "source": "/sign-in",
       "destination": "/index.html"
     },
@@ -28,8 +32,13 @@
   "outputDirectory": "dist",
   "redirects": [
     {
-      "source": "/vault/:path*",
-      "destination": "https://surstor-dashboard-surstor.testing.lt/vault/:path*",
+      "source": "/vault/",
+      "destination": "https://surstor-dashboard-surstor.testing.lt/vault/",
+      "permanent": false
+    },
+    {
+      "source": "/vault",
+      "destination": "https://surstor-dashboard-surstor.testing.lt/vault/",
       "permanent": false
     }
   ]

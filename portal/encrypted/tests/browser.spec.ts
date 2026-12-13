@@ -11,6 +11,13 @@ test('real encrypted account imports, compares, verifies, locks and isolates usa
   page.on('request', request => { if (request.url().endsWith('/vault/mcp') && request.postData()?.includes('surstor_store')) wire.push(request.postData()!); });
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Your models.');
+  await page.route('**/healthz', route => route.fulfill({ status: 503 }));
+  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await page.unroute('**/healthz');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page).toHaveURL(/\/vault\/$/);
+  await page.goto('/');
   await page.getByRole('link', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL(/\/vault\/$/);
   await expect(page.getByLabel('Username', { exact: true })).toBeVisible();
