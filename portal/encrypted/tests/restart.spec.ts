@@ -7,9 +7,10 @@ test('browser reads and verifies the Python record after the server restarts', a
   await page.getByLabel('Username', { exact: true }).fill('python-' + seed.slice(0, 12));
   await page.getByLabel('Password', { exact: true }).fill('synthetic-' + seed);
   await page.getByRole('button', { name: 'Unlock vault', exact: true }).click();
-  await expect(page.getByText('2 / 2,000 stored records · pilot capacity')).toBeVisible();
+  await expect(page.getByText('3 / 2,000 stored records · pilot capacity')).toBeVisible();
   await page.getByLabel('Period').selectOption('all');
   await expect(page.getByRole('row').filter({ hasText: 'agent-upload-test' })).toContainText('1,234');
+  await expect(page.getByRole('row').filter({ hasText: 'remote-simple-test' })).toContainText('0.123456 USD');
   const sessions = page.getByRole('combobox', { name: 'Session', exact: true });
   await sessions.selectOption({ index: 1 });
   await expect(page.getByRole('row').filter({ hasText: 'python-encrypted-model' })).toHaveCount(0);

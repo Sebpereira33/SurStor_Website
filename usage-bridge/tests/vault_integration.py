@@ -63,6 +63,44 @@ def main():
     else: raise AssertionError('Upload key could read history')
     assert reopened.upload([reported]) == {'saved':0,'skipped':1}
     assert reopened.tool('surstor_list', {})['total'] == 2
+    # Simple mode has its own key and accepts measured metadata only.
+    simple_token = reopened.request('api/auth/simple-keys', {'name':'Remote test','publicKey':encode(public)})['token']
+    remote = VaultClient(URL)
+    remote.bound = {'Authorization':'Bearer ' + simple_token}
+    def rpc(method, params, client=remote, path='api/usage-mcp'):
+        return client.request(path, {'jsonrpc':'2.0', 'id':1, 'method':method, 'params':params})['result']
+    def denied(client, path, status):
+        try: rpc('tools/list', {}, client, path)
+        except VaultError as error: assert str(status) in str(error)
+        else: raise AssertionError('Incorrect credential accepted')
+    denied(remote, 'mcp', 401)
+    denied(agent.client, 'api/usage-mcp', 401)
+    denied(reopened, 'api/usage-mcp', 401)
+    tampered = VaultClient(URL)
+    tampered.bound = {'Authorization':'Bearer ' + simple_token.split('.')[0] + '.' + encode(os.urandom(32))}
+    denied(tampered, 'api/usage-mcp', 401)
+    assert rpc('initialize', {'protocolVersion':'2025-11-25','capabilities':{},'clientInfo':{'name':'test','version':'1'}})['serverInfo']['name'] == 'surstor-usage'
+    assert {t['name'] for t in rpc('tools/list', {'_meta':{}})['tools']} == {'surstor_check_connection','surstor_report_usage'}
+    assert not rpc('tools/call', {'name':'surstor_check_connection'})['isError']
+    for name in ('surstor_list', 'surstor_store', 'surstor_export'):
+        try: rpc('tools/call', {'name':name, 'arguments':{}})
+        except VaultError as error: assert '403' in str(error)
+        else: raise AssertionError('Simple key could access vault tools')
+    measured = {**event, 'event_id':str(uuid.uuid4()), 'model':'remote-simple-test', 'integration':'remote-mcp'}
+    def report(fields):
+        return rpc('tools/call', {'name':'surstor_report_usage', 'arguments':fields, '_meta':{'progressToken':1}})
+    for invalid in ({'prompt':'never-echo'}, {'input_tokens':1}, {'output_tokens':-1}, {'model':'ssm_never-echo'},
+                    {'usage_status':'estimated'}, {'usage_source':'invalid'}, {'occurred_at':'2999-01-01T00:00:00Z'},
+                    {'cost':{**event['cost'], 'notes':'never-echo'}}):
+        error = report({**measured, **invalid})
+        assert error['isError'] and 'never-echo' not in json.dumps(error)
+    assert reopened.tool('surstor_list', {})['total'] == 2
+    minimal = {k:v for k,v in measured.items() if k not in ('version','usage_status')}
+    assert report(minimal)['structuredContent'] == {'accepted':True,'duplicate':False}
+    assert report(measured)['structuredContent'] == {'accepted':True,'duplicate':True}
+    assert reopened.upload([measured]) == {'saved':0,'skipped':1}
+    assert reopened.tool('surstor_list', {})['total'] == 3
+    print('PASS: remote MCP, scoped credentials, validation, encryption and idempotent retries.')
     reopened.close()
     other_username = 'other-' + uuid.uuid4().hex[:12]
     register(other_username, password)

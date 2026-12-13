@@ -20,7 +20,25 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   }}>{state === 'Copied' ? <Check size={15}/> : <Copy size={15}/>}{state || label}</button>;
 }
 
+const remoteUrl = window.location.origin + '/vault/api/usage-mcp';
+const instruction = 'Run surstor_check_connection. When measured usage is available, call surstor_report_usage once per completed request. Use the same event ID and time for retries. Never estimate counts or send prompts, responses, paths or secrets. If counts are unavailable, tell me.';
+
+function SimpleSetup() {
+  return <div className="agent-setup">
+    <h3>1. Add a remote MCP server</h3>
+    <p>In your agent’s MCP settings, choose Streamable HTTP and enter this server URL.</p>
+    <div className="agent-line"><pre>{remoteUrl}</pre><CopyButton label="Copy URL" text={remoteUrl}/></div>
+    <p>Select Bearer authentication and paste your Simple key in the secret field. If your tool uses headers, set <code>Authorization</code> to <code>Bearer &lt;your key&gt;</code>. Save and reconnect.</p>
+    <h3>2. Check the connection</h3>
+    <p>Give your agent this instruction. The check itself saves no data.</p>
+    <div className="agent-line"><pre>{instruction}</pre><CopyButton label="Copy instruction" text={instruction}/></div>
+    <p>After a report, open Usage and select Refresh. If the tool cannot send measured counts or a Bearer key, choose the local connector or import a file.</p>
+    <a href="/vault/encrypted-usage.md">Simple mode fields and troubleshooting</a>
+  </div>;
+}
+
 export function AgentKeys() {
+  const [simple, setSimple] = useState(true);
   const [host, setHost] = useState<Host>('claude-code');
   const [name, setName] = useState('');
   const [keys, setKeys] = useState<TokenInfo[]>([]);
@@ -45,9 +63,12 @@ export function AgentKeys() {
       const vault = getVaultKeys();
       const pub = await uploadRecipient(vault);
       if (vault !== getVaultKeys()) throw new Error('Workspace changed. Please try again.');
-      const { token, info } = await auth.createUploadKey(name.trim() || hosts[host]);
+      const label = name.trim() || (simple ? 'Remote MCP' : hosts[host]);
+      const { token, info } = simple
+        ? await auth.createSimpleKey(label.slice(0, 71) + ' · Simple', pub)
+        : await auth.createUploadKey(label);
       if (vault !== getVaultKeys() || info.scope !== 'usage:write') throw new Error('Could not confirm upload permissions.');
-      setIssued({ id: info.id, value: [token, vault.vaultId, pub].join('.') });
+      setIssued({ id: info.id, value: simple ? token : [token, vault.vaultId, pub].join('.') });
       setKeys(old => [info, ...old]); setName('');
     } catch (err) { setError((err as Error).message); }
     finally { setBusy(false); }
@@ -63,22 +84,30 @@ export function AgentKeys() {
   }
   return <section className="agent-keys">
     <h2>Connect an agent</h2>
-    <p>Give each device its own upload-only API key. It can send encrypted usage for 30 days. It cannot read history or change your account.</p>
+    <div role="group" aria-label="Connection mode" className="agent-modes">
+      <button type="button" aria-pressed={simple} disabled={busy || !!issued} onClick={() => { setSimple(true); setError(''); }}>Simple<span>No install</span></button>
+      <button type="button" aria-pressed={!simple} disabled={busy || !!issued} onClick={() => { setSimple(false); setError(''); }}>Automatic<span>Local connector</span></button>
+    </div>
+    {simple ? <>
+      <p>Use a remote MCP server and an API key. Your agent must have access to real token counts and call the reporting tool. Connecting alone won’t measure usage.</p>
+      <p className="agent-privacy">Simple mode sends usage metadata over HTTPS to Softa, where the server reads and encrypts it before storage. Choose Automatic for on-device encryption.</p>
+    </> : <p>Collect usage automatically in Claude Code or Codex. Other tools can report through local MCP. The connector encrypts each record on your device.</p>}
+    <p>Use a separate key for each device and mode. Each key can upload for 30 days. It cannot read history or change your account.</p>
     <form onSubmit={generate}>
-      <label>Tool<select value={host} onChange={e => setHost(e.target.value as Host)}>
+      {!simple && <label>Tool<select value={host} onChange={e => setHost(e.target.value as Host)}>
         {Object.entries(hosts).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
-      </select></label>
-      <label>Key name<input maxLength={80} value={name} placeholder={hosts[host] + ' · laptop'} onChange={e => setName(e.target.value)}/></label>
+      </select></label>}
+      <label>Key name<input maxLength={simple ? 71 : 80} value={name} placeholder={simple ? 'Work laptop' : hosts[host] + ' · laptop'} onChange={e => setName(e.target.value)}/></label>
       <button className="button primary" disabled={busy || !!issued}><KeyRound size={16}/>Generate API key</button>
     </form>
     {error && <p role="alert" className="usage-error">{error}</p>}
     {issued && <div className="agent-secret">
       <strong>Copy this key before leaving this page</strong>
-      <p>Paste it only at the terminal prompt below. Keep it out of chats and source files.</p>
+      <p>{simple ? 'Paste it only in your agent’s authentication settings.' : 'Paste it only at the terminal prompt below.'} Keep it out of chats, URLs and source files. Select Done to switch modes.</p>
       <div className="agent-line"><input aria-label="Upload-only API key" type="password" autoComplete="off" readOnly value={issued.value} onFocus={e => e.target.select()}/>
         <CopyButton label="Copy key" text={issued.value}/><button className="text-button" onClick={() => setIssued(undefined)}>Done</button></div>
     </div>}
-    <div className="agent-setup">
+    {simple ? <SimpleSetup/> : <div className="agent-setup">
       <h3>Set up {hosts[host]}</h3>
       <p>Install once with Python 3.11+ and <a href="https://pipx.pypa.io/stable/installation/" target="_blank" rel="noreferrer">pipx</a>. Run setup in your terminal and paste the key when prompted. The connector saves it in your system credential store.</p>
       <div className="agent-line"><pre>{install}</pre><CopyButton label="Copy install" text={install}/></div>
@@ -92,7 +121,7 @@ export function AgentKeys() {
       </>}
       {!automatic && <p>MCP does not measure usage. Your tool must call <code>surstor_report_usage</code> with real counts from the <a href="/vault/event-contract.md">event contract</a>.</p>}
       <p>Test without saving data with <code>surstor-agent check {host}</code>. <a href="/vault/encrypted-usage.md">Setup and troubleshooting</a></p>
-    </div>
+    </div>}
     {keys.length > 0 && <><h3>Active upload keys</h3>{keys.map(k => <div key={k.id} className="agent-row">
       <div><strong>{k.name}</strong><small>Expires {new Date(k.expiresAt).toLocaleDateString()} · {k.id.slice(0,8)}</small></div>
       {confirm === k.id ? <><button className="text-button" onClick={() => setConfirm('')}>Cancel</button>

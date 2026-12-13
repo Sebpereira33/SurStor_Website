@@ -48,6 +48,26 @@ test('real encrypted account imports, compares, verifies, locks and isolates usa
   await page.getByRole('button', { name: 'Generate API key' }).click();
   const key = page.getByLabel('Upload-only API key');
   await expect(key).toBeVisible();
+  expect(await key.inputValue()).toMatch(/^ssm_[A-Za-z0-9_-]{43}[.][A-Za-z0-9_-]{43}$/);
+  await expect(page.getByRole('button', {name:'Copy URL'})).toBeVisible();
+  await expect(page.getByRole('button', {name:'Copy install'})).toHaveCount(0);
+  const remote = await browser.newContext();
+  const check = () => remote.request.post(new URL('/vault/api/usage-mcp', page.url()).href, {
+    headers: { Authorization: 'Bearer ' + secret },
+    data: { jsonrpc:'2.0', id:1, method:'tools/call', params:{ name:'surstor_check_connection', arguments:{} } },
+  });
+  const secret = await key.inputValue();
+  expect((await check()).status()).toBe(200);
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm revoke' }).click();
+  await expect(page.getByText('Active upload keys')).toHaveCount(0);
+  expect((await check()).status()).toBe(401);
+  await remote.close();
+  await page.getByRole('button', { name: /Automatic/ }).click();
+  await expect(page.getByRole('button', {name:'Copy install'})).toBeVisible();
+  await page.getByRole('button', { name: 'Generate API key' }).click();
+  await expect(key).toBeVisible();
   expect((await key.inputValue()).split('.').length).toBe(3);
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(key).toHaveCount(0);

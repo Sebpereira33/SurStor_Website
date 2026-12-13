@@ -4,15 +4,15 @@ import { ArrowUpRight, Check, Terminal, FileUp } from 'lucide-react'
 
 const options = [
   {
-    id: 'agent', name: 'Agent', icon: Terminal, status: 'Automatic hooks', automatic: true,
+    id: 'agent', name: 'Agent', icon: Terminal, status: 'Simple mode', automatic: false,
     title: 'Connect an agent.',
-    description: 'Send usage from Claude Code or Codex after each turn. Cursor and Claude Desktop can report measured counts through MCP.',
+    description: 'Connect a remote MCP server without installing a connector. Your agent needs access to measured token counts.',
     steps: [
-      ['Generate an API key', 'Open Connect & import and choose your tool. Each key can only upload usage.'],
-      ['Install the connector', 'Follow the terminal instructions. Paste the key at the hidden prompt and restart your tool.'],
-      ['Check your dashboard', 'Run a model request. The dashboard checks for new records every 30 seconds while open.'],
+      ['Generate an API key', 'Open Connect & import and choose Simple. Generate an upload-only key.'],
+      ['Add the server URL', 'Paste the URL and Bearer key into your agent’s remote MCP settings.'],
+      ['Check your dashboard', 'Ask the agent to check the connection and report measured usage. Refresh your dashboard.'],
     ],
-    note: 'The connector encrypts usage locally. It never sends prompts, responses or your dashboard password.',
+    note: 'Simple mode encrypts metadata on the server before storage. Choose Automatic for on-device encryption and local hooks in Claude Code or Codex.',
     action: 'Open workspace',
   },
   {

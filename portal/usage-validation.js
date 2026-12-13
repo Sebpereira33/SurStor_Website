@@ -2,7 +2,7 @@ const required=['event_id','version','occurred_at','provider','model','integrati
 const counts=['input_tokens','output_tokens','cache_read_tokens','cache_write_tokens']
 const fields=new Set([...required,...counts,'cost','project_id','session_id'])
 const uuid=v=>typeof v==='string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v)
-const ident=v=>typeof v==='string' && /^[a-z0-9][a-z0-9._:/-]{0,127}$/i.test(v) && !/ss[tu]_|sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|bearer|BEGIN.*KEY|:\/\/|\.\.|^[a-z]:\//i.test(v)
+const ident=v=>typeof v==='string' && /^[a-z0-9][a-z0-9._:/-]{0,127}$/i.test(v) && !/ss[tum]_|sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|bearer|BEGIN.*KEY|:\/\/|\.\.|^[a-z]:\//i.test(v)
 export function validationError(e) {
   const bad=(field,message)=>({field,message})
   if (!e || typeof e!=='object' || Array.isArray(e)) return bad('body','Must be one JSON object.')

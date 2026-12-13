@@ -91,6 +91,7 @@ export function createAuthClient(base = '/vault/', fetchRequest: typeof fetch = 
     logout: () => request<{ ok: boolean }>('logout', 'POST', {}, true, true),
     changePassword: (credentials: { currentAuthProof: string; authProof: string; keyEnvelope: KeyEnvelope }) => request<{ ok: boolean }>('password', 'POST', credentials),
     tokens: () => request<{ tokens: TokenInfo[] }>('tokens'),
+    createSimpleKey: (name: string, publicKey: string) => request<{ token: string; info: TokenInfo }>('simple-keys', 'POST', { name, publicKey }),
     createUploadKey: (name: string) => request<{ token: string; info: TokenInfo }>('upload-keys', 'POST', { name }),
     createToken: (name: string) => request<{ token: string; info: TokenInfo }>('tokens', 'POST', { name }),
     revokeToken: (id: string) => request<{ ok: boolean }>(`tokens/${encodeURIComponent(id)}`, 'DELETE', {}),

@@ -13,7 +13,11 @@ tokens, REST ingestion endpoints and SQL dependencies have been removed.
 
 ## Agent reporting
 
-From **Connect & import**, issue one upload-only key per tool. Follow the
+From **Connect & import**, issue one upload-only key per tool and mode.
+**Simple** uses remote MCP at `/vault/api/usage-mcp` without a local install.
+It requires measured counts from the host. The service processes usage metadata
+over HTTPS and encrypts it before storage. **Automatic** uses a local connector
+to encrypt on the device and supports hooks for Claude Code and Codex. Follow the
 [setup instructions](usage-bridge/encrypted-usage.md) for Claude Code, Codex,
 Cursor, Claude Desktop and custom clients. The hooks are optional. The
 connector requires no dashboard password or recovery code.

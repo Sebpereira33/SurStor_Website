@@ -220,8 +220,8 @@ public final class AccountStore implements AutoCloseable {
     /** Bearer authentication for separately revocable personal API credentials. */
     public synchronized Authenticated authenticateApiToken(String token) {
         requireOpen();
-        if (token == null || !token.matches("ss[tu]_[A-Za-z0-9_-]{43}")) return null;
-        boolean upload = token.startsWith("ssu_");
+        if (token == null || !token.matches("(?:ss[tu]_[A-Za-z0-9_-]{43}|ssm_[A-Za-z0-9_-]{43}[.][A-Za-z0-9_-]{43})")) return null;
+        boolean upload = !token.startsWith("sst_");
         String hash = upload ? AccountCrypto.uploadDigest(masterKey, token) : tokenHash(token);
         StoredApiToken stored = hash == null ? null : state.tokens.get(hash);
         if (stored == null || stored.info.uploadOnly() != upload || stored.info.expiresAt <= now()) return null;
@@ -302,13 +302,20 @@ public final class AccountStore implements AutoCloseable {
     }
 
     public synchronized IssuedApiToken createApiToken(User user, String name, boolean upload) throws IOException {
+        return createApiToken(user, name, upload, null);
+    }
+
+    synchronized IssuedApiToken createApiToken(User user, String name, boolean upload, String recipient) throws IOException {
+        if (recipient != null && !upload) throw new IllegalArgumentException();
         requireOpen(); Account account = account(user);
         if (name == null || name.isBlank() || name.length() > 80 || name.chars().anyMatch(Character::isISOControl))
             throw new IllegalArgumentException("Token name must contain 1–80 printable characters");
         State next = cleanCopy();
         if (next.tokens.size() >= MAX_API_TOKENS || next.tokens.values().stream().filter(t -> t.userId.equals(user.id)).count() >= 32)
             throw new IllegalArgumentException("API token limit reached");
-        String token = AccountCrypto.token(upload ? "ssu_" : "sst_");
+        // Bind the destination key to the secret using the same upload-only registry digest.
+        String token = recipient == null ? AccountCrypto.token(upload ? "ssu_" : "sst_")
+            : AccountCrypto.token("ssm_") + "." + recipient;
         // v4 = legacy client. Reserve custom UUIDv8 for upload keys in the existing registry format.
         String id = UUID.randomUUID().toString();
         if (upload) id = id.substring(0, 14) + "8" + id.substring(15);

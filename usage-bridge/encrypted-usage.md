@@ -3,9 +3,41 @@
 Create a new workspace on the dashboard and save the recovery code privately.
 Existing email logins and device tokens are retired. Start with an empty account.
 
-## Upload-only agent setup
+## Simple mode (no installation)
 
-In **Connect & import**, select a tool and give your device a recognizable name.
+1. In **Connect & import**, select **Simple** and generate a named API key.
+2. Add a Streamable HTTP MCP server in your tool using the URL shown there.
+   The hosted address is `https://surstor-dashboard-surstor.testing.lt/vault/api/usage-mcp`.
+   Use Bearer authentication with the full Simple key in the tool’s secret field.
+   For a custom header use `Authorization: Bearer <simple-key>`. Never paste the key into a chat, URL or repository.
+3. Reconnect and call `surstor_check_connection` with an empty object. This checks the key without storing anything.
+4. Call `surstor_report_usage` once per completed request using real counts.
+   Refresh Usage to see the result. A connected agent cannot report counts it cannot access.
+
+Simple mode sends metadata over HTTPS. The Softa service processes it in memory
+and encrypts it for your workspace before storage. For on-device encryption,
+use Automatic or file import. Never include prompts, output, file paths or credentials.
+Each Simple key is upload-only, expires after 30 days and can be revoked in **Connect & import**.
+Local connector keys and full Vault credentials cannot be used at this endpoint.
+
+The report tool takes a single flat object. Follow the [event contract](/vault/event-contract.md)
+with these restrictions for measured usage.
+
+- Supply a unique `event_id` UUID, `occurred_at` with timezone, `provider`, `model`,
+  `integration`, `usage_source`, `input_tokens` and `output_tokens`.
+  The tool defaults `version` to 1 and `usage_status` to `reported`. Only these values are accepted.
+- Include cache reads and writes in input tokens. Omit unknown optional fields.
+  Optional fields are `cache_read_tokens`, `cache_write_tokens`, `session_id`,
+  `project_id` and `cost`. Cost requires amount, currency, kind and pricing_version.
+- Keep the same key, event ID, time and fields for retries. An identical retry
+  returns `duplicate: true`. Avoid using multiple collectors for the same request.
+- A 401 means the key is missing, expired, revoked or for another mode.
+  Check the tool error for rejected fields. If tools are unavailable, confirm
+  your client supports remote MCP with a Bearer key. No local hook runs in Simple mode.
+
+## Automatic mode (local connector)
+
+In **Connect & import**, choose **Automatic**, select a tool and give your device a recognizable name.
 Choose **Generate API key**. Copy the complete key before you close the page.
 The key contains the upload credential, workspace identifier and public encryption
 key. A trusted full Vault client token from Account settings is a different credential.
@@ -98,7 +130,7 @@ MCP cannot measure usage by itself. Avoid using multiple reporters for one reque
   credentials. Revoke lost keys in **Connect & import → Active upload keys**.
   Revocation prevents new uploads. Existing encrypted records remain readable.
 
-### How agent encryption works
+### How local agent encryption works
 
 The browser derives an X25519 recipient key locally from the unlocked vault.
 Only its public part goes into the copied key. The connector uses a fresh ephemeral

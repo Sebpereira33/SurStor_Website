@@ -9,7 +9,7 @@ FIELDS={"version","event_id","occurred_at","provider","model","integration","usa
 COUNTS=("input_tokens","output_tokens","cache_read_tokens","cache_write_tokens")
 SOURCES={"provider_response","harness_event","inference_server","manual"}
 STATUSES={"reported","estimated","incomplete","unknown"}
-SECRET=re.compile(r"(?:ss[tu]_|sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|Bearer|BEGIN.*KEY)",re.I)
+SECRET=re.compile(r"(?:ss[tum]_|sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|Bearer|BEGIN.*KEY)",re.I)
 class InvalidEvent(ValueError): pass
 
 def identifier(value):

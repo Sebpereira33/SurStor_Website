@@ -17,7 +17,7 @@ import java.util.*;
 import java.util.concurrent.*;
 
 /**
- * Deliberately small account boundary. Only validated ciphertext reaches SurStor.
+ * Deliberately small account boundary. Only validated ciphertext reaches the storage adapter.
  * MCP is stateless: transport IDs never select a tenant. No generic venue API,
  * capture handler, job persistence, remote adapter or server-side search is exposed.
  */
@@ -98,7 +98,8 @@ final class AccountGateway implements AutoCloseable {
         String requestedOrigin = header(x, "Origin");
         if ((requestedOrigin != null && !origin.equals(requestedOrigin)) || "cross-site".equals(header(x, "Sec-Fetch-Site")))
             throw problem(403, "ORIGIN_DENIED", "Request origin is not allowed.");
-        if (path.equals(base + "/mcp")) { mcp(x); return; }
+        if (path.equals(base + "/mcp")) { mcp(x, false); return; }
+        if (path.equals(base + "/api/usage-mcp")) { mcp(x, true); return; }
         if (!path.startsWith(base + "/api/auth/")) throw problem(404, "NOT_FOUND", "Route not found.");
         if (header(x, "Authorization") != null) throw problem(401, "AUTH_REQUIRED", "A browser session is required.");
         String route = path.substring((base + "/api/auth").length());
@@ -167,6 +168,13 @@ final class AccountGateway implements AutoCloseable {
                 finally { derivations.release(); }
                 clearCookie(x); reply(x, 200, Map.of("ok", true));
             }
+            case "/simple-keys" -> {
+                requireBound(x, auth, true); exact(body, "name", "publicKey"); rate(writes, auth.user().id());
+                String recipient = string(body, "publicKey");
+                binary(recipient, 32, 32);
+                var issued = accounts.createApiToken(auth.user(), string(body, "name"), true, recipient);
+                reply(x, 201, Map.of("token", issued.secret(), "info", tokenBody(issued.info())));
+            }
             case "/tokens", "/upload-keys" -> {
                 requireBound(x, auth, true); exact(body, "name"); rate(writes, auth.user().id());
                 var issued = accounts.createApiToken(auth.user(), string(body, "name"), route.equals("/upload-keys"));
@@ -176,24 +184,32 @@ final class AccountGateway implements AutoCloseable {
         }
     }
 
-    private void mcp(HttpExchange x) throws Exception {
+    private void mcp(HttpExchange x, boolean simple) throws Exception {
+        if (!x.getRequestMethod().equals("POST")) x.getResponseHeaders().set("Allow", "POST");
         if (!x.getRequestMethod().equals("POST")) throw problem(405, "METHOD_NOT_ALLOWED", "Use stateless MCP POST requests.");
         AccountStore.Authenticated auth;
         String bearer = header(x, "Authorization");
+        if (simple != (bearer != null && bearer.startsWith("Bearer ssm_")))
+            throw problem(401, "AUTH_REQUIRED", "Use a key issued for this connection mode.");
         if (bearer != null) {
             if (!bearer.startsWith("Bearer ") || cookie(x) != null)
                 throw problem(401, "AUTH_REQUIRED", "Use one authentication method.");
             auth = accounts.authenticateApiToken(bearer.substring(7)); requireAuth(auth);
+            if (simple && !auth.uploadOnly()) throw problem(401, "AUTH_REQUIRED", "Use a Simple upload key.");
         } else {
             requireOrigin(x); auth = accounts.authenticate(cookie(x)); requireBound(x, auth, true);
         }
-        Map<String, Object> body = readObject(x, 262_144);
+        Map<String, Object> body = readObject(x, simple ? 20_480 : 262_144);
         only(body, "jsonrpc", "id", "method", "params");
         if (!"2.0".equals(body.get("jsonrpc"))) throw new IllegalArgumentException();
         Object id = body.get("id");
         if (id != null && !(id instanceof Number) && !(id instanceof String s && s.length() <= 80)) throw new IllegalArgumentException();
         String method = string(body, "method");
         Map<String, Object> params = body.get("params") == null ? Map.of() : object(body.get("params"));
+        if (simple && params.containsKey("_meta")) {
+            params = new HashMap<>(params);
+            object(params.remove("_meta")); // MCP transport metadata is never part of an event.
+        }
         if (method.equals("notifications/initialized") && id == null) { reply(x, 202, null); return; }
         if (id == null) throw new IllegalArgumentException();
         switch (method) {
@@ -202,18 +218,35 @@ final class AccountGateway implements AutoCloseable {
                 String version = string(params, "protocolVersion");
                 rpc(x, id, Map.of("protocolVersion", PROTOCOLS.contains(version) ? version : "2025-03-26",
                     "capabilities", Map.of("tools", Map.of("listChanged", false)),
-                    "serverInfo", Map.of("name", "surstor-encrypted-vault", "version", "1.0.0")));
+                    "serverInfo", Map.of("name", simple ? "surstor-usage" : "surstor-encrypted-vault", "version", "1.0.0")));
             }
             case "ping" -> { exact(params); rpc(x, id, Map.of()); }
-            case "tools/list" -> { exact(params); rpc(x, id, Map.of("tools", toolDefinitions(auth.uploadOnly()))); }
+            case "tools/list" -> { exact(params); rpc(x, id, Map.of("tools", simple ? SimpleUsage.tools() : toolDefinitions(auth.uploadOnly()))); }
             case "tools/call" -> {
-                exact(params, "name", "arguments"); String name = string(params, "name");
+                only(params, "name", "arguments");
+                String requested = string(params, "name");
+                Map<String,Object> submitted = object(params.getOrDefault("arguments", Map.of()));
+                if (simple && requested.equals("surstor_check_connection")) {
+                    exact(submitted);
+                    rpc(x, id, Map.of("content", List.of(Map.of("type","text","text","Connected. Upload only. No usage saved.")), "isError", false));
+                    return;
+                }
+                if (simple && !requested.equals("surstor_report_usage"))
+                    throw problem(403, "UPLOAD_ONLY", "This key can only check connectivity and report usage.");
+                String name = simple ? "surstor_store" : requested;
                 if (auth.uploadOnly() && !"surstor_store".equals(name))
                     throw problem(403, "UPLOAD_ONLY", "This key can only submit encrypted usage.");
                 if (!TOOLS.contains(name)) throw problem(422, "TOOL_DENIED", "This operation is unavailable in encrypted vaults.");
-                Map<String, Object> args = object(params.get("arguments"));
-                validateArguments(name, args, auth.user(), auth.uploadOnly() ? bearer.substring(7) : null);
                 if (name.equals("surstor_store")) rate(writes, auth.user().id());
+                final Map<String,Object> args;
+                try {
+                    args = simple ? SimpleUsage.seal(submitted, bearer.substring(7),
+                        string(object(JSON.jvm(accounts.envelope(auth.user()))), "vaultId")) : submitted;
+                } catch (SimpleUsage.Invalid e) {
+                    rpc(x, id, Map.of("content", List.of(Map.of("type","text","text",e.getMessage())), "isError",true));
+                    return;
+                }
+                validateArguments(name, args, auth.user(), auth.uploadOnly() ? bearer.substring(7) : null);
                 boolean exporting = name.equals("surstor_export");
                 if (exporting && !exports.tryAcquire()) throw problem(503, "BUSY", "Another export is running. Try again shortly.");
                 try {

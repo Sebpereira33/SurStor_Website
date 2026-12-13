@@ -1,7 +1,7 @@
 name: Softa dashboard
 on:
   push:
-    branches: [main, codex/softa-vault, codex/agent-uploads]
+    branches: [main, codex/softa-vault, codex/agent-uploads, codex/simple-mode]
   pull_request:
     branches: [main]
 permissions:
