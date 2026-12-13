@@ -69,17 +69,20 @@ def main():
     remote.bound = {'Authorization':'Bearer ' + simple_token}
     def rpc(method, params, client=remote, path='api/usage-mcp'):
         return client.request(path, {'jsonrpc':'2.0', 'id':1, 'method':method, 'params':params})['result']
-    def denied(client, path, status):
+    def denied(client, path):
         try: rpc('tools/list', {}, client, path)
-        except VaultError as error: assert str(status) in str(error)
+        except VaultError as error:
+            # VaultClient translates cookie-based 401s into a login error.
+            expected = 'Upload key rejected (401)' if 'Authorization' in client.bound else 'Authentication failed.'
+            assert str(error).startswith(expected)
         else: raise AssertionError('Incorrect credential accepted')
-    denied(remote, 'mcp', 401)
-    denied(agent.client, 'api/usage-mcp', 401)
-    # VaultClient translates cookie-based 401 responses into its login error.
-    denied(reopened, 'api/usage-mcp', 'Authentication failed.')
+    denied(remote, 'mcp')
+    denied(agent.client, 'api/usage-mcp')
+    denied(reopened, 'api/usage-mcp')
+    denied(VaultClient(URL), 'api/usage-mcp')
     tampered = VaultClient(URL)
     tampered.bound = {'Authorization':'Bearer ' + simple_token.split('.')[0] + '.' + encode(os.urandom(32))}
-    denied(tampered, 'api/usage-mcp', 401)
+    denied(tampered, 'api/usage-mcp')
     assert rpc('initialize', {'protocolVersion':'2025-11-25','capabilities':{},'clientInfo':{'name':'test','version':'1'}})['serverInfo']['name'] == 'surstor-usage'
     assert {t['name'] for t in rpc('tools/list', {'_meta':{}})['tools']} == {'surstor_check_connection','surstor_report_usage'}
     assert not rpc('tools/call', {'name':'surstor_check_connection'})['isError']
