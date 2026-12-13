@@ -1,0 +1,9 @@
+.git
+node_modules
+dist
+.cache
+test-results
+playwright-report
+.env*
+*.key
+*.pem

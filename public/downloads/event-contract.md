@@ -78,8 +78,4 @@ For Anthropic responses, add input_tokens, cache_creation_input_tokens and
 cache_read_input_tokens to produce SurStor's inclusive input count. A missing
 count stays unknown. Never submit session cumulative counts as request events.
 
-Hosted responses: 201 stores an event; 200 with duplicate=true acknowledges an
-equivalent resend; 409 event_conflict means the UUID already has different
-metadata; 422 names the invalid field; 401 means authentication failed.
-Optional omitted and null fields and equivalent timestamp/cost representations
-are treated identically when comparing hosted duplicates.
+The encrypted dashboard skips identical event IDs on retry. Conflicting data for the same ID must be corrected before import. The browser and reporter validate records locally.

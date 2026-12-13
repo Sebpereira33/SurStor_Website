@@ -1,0 +1,10 @@
+import logo from '../../../public/surstor-logo-transparent.png';
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import '@fontsource-variable/dm-sans';
+import '@fontsource-variable/space-grotesk';
+import VaultApp from '../../../vault/frontend/src/Accounts';
+import '../../../vault/frontend/src/styles.css';
+import Dashboard from './Dashboard';
+import './dashboard.css';
+createRoot(document.getElementById('root')!).render(<React.StrictMode><VaultApp workspace={Dashboard} logo={logo} /></React.StrictMode>);

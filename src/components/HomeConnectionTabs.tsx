@@ -1,55 +1,31 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Link } from 'react-router'
-import { ArrowUpRight, Check, Terminal, Code2, Monitor, Braces } from 'lucide-react'
+import { ArrowUpRight, Check, Terminal, FileUp } from 'lucide-react'
 
 const options = [
   {
-    id: 'claude-code', name: 'Claude Code', icon: Terminal, status: 'Collector available', automatic: true,
-    title: 'Let your completed requests do the reporting.',
-    description: 'The Claude Code hook reads request usage from your local transcript and sends counts and metadata to SurStor.',
+    id: 'file', name: 'Usage file', icon: FileUp, status: 'Browser import', automatic: false,
+    title: 'Bring your usage history.',
+    description: 'Import JSON or JSON Lines containing real counts from your model provider or local runtime.',
     steps: [
-      ['Create an upload token', 'Open your workspace and make a named token for this device.'],
-      ['Install the bridge and hook', 'Follow the dashboard guide to install the Python bridge, register MCP, and approve the Claude Code hook.'],
-      ['Complete a request', 'Restart Claude Code from the configured shell, finish a request, then refresh your dashboard.'],
+      ['Prepare your file', 'Use one event per request. Include cache reads and writes in your input count.'],
+      ['Review your records', 'Choose Connect & import in your workspace. Your browser checks the file locally.'],
+      ['Encrypt and save', 'Confirm the import, then compare tokens and prices by model.'],
     ],
-    note: 'Only supported, reported usage is collected. Prompt and response content is not uploaded.',
-    action: 'Set up Claude Code',
+    note: 'Include only usage metadata. Leave prompts, responses and credentials out of the file.',
+    action: 'Open workspace',
   },
   {
-    id: 'cursor', name: 'Cursor', icon: Code2, status: 'Host-supplied usage', automatic: false,
-    title: 'Bring your editor’s reported usage into view.',
-    description: 'Add the local SurStor MCP bridge to Cursor. Your agent or integration must supply actual per-request usage counts.',
+    id: 'reporter', name: 'Terminal', icon: Terminal, status: 'Interactive upload', automatic: false,
+    title: 'Report from your terminal.',
+    description: 'Use the Python reporter for files exported by an agent or IDE. It encrypts each record on your computer.',
     steps: [
-      ['Create an upload token', 'Make a named token in your workspace and install the Python bridge.'],
-      ['Add the MCP configuration', 'Use the Cursor configuration in the dashboard guide, then restart or reload MCP.'],
-      ['Report actual counts', 'Have your integration call surstor_report_usage with real usage data, then refresh the dashboard.'],
+      ['Set up the reporter', 'Open Connect & import and follow the Python installation instructions.'],
+      ['Check your connection', 'Run the connection check and enter your password at the local prompt.'],
+      ['Send a usage file', 'Run the reporter with your file, then refresh your dashboard.'],
     ],
-    note: 'Connecting MCP alone does not collect Cursor usage. Automatic Cursor telemetry collection is not included.',
-    action: 'See Cursor setup',
-  },
-  {
-    id: 'claude-desktop', name: 'Claude Desktop', icon: Monitor, status: 'Host-supplied usage', automatic: false,
-    title: 'Connect your desktop workflow to SurStor.',
-    description: 'Register the local MCP bridge in Claude Desktop to make the reporting and connection-check tools available.',
-    steps: [
-      ['Prepare your connection', 'Create a named upload token in your workspace and install the Python bridge.'],
-      ['Add the server configuration', 'Follow the dashboard’s Claude Desktop guide to update your local configuration, then restart the app.'],
-      ['Supply usage to the reporting tool', 'Your tool or collector must provide actual counts. Refresh the dashboard after it reports an event.'],
-    ],
-    note: 'MCP does not expose every conversation’s token counts automatically. Reporting requires a source of real usage data.',
-    action: 'See Claude Desktop setup',
-  },
-  {
-    id: 'custom-agent', name: 'Custom agent', icon: Braces, status: 'Direct reporting', automatic: false,
-    title: 'Send usage from the workflow you built.',
-    description: 'Use HTTPS to report a completed model request with its model, tool, token counts, and optional cost.',
-    steps: [
-      ['Create a scoped upload token', 'Make a named token in your workspace and keep it in your agent’s secret settings.'],
-      ['Map your usage fields', 'Follow the event contract for identifiers, cache counts, timestamps, and costs.'],
-      ['Send and verify', 'Post one event per completed request using the HTTPS example in the dashboard, then refresh your usage.'],
-    ],
-    note: 'Keep the same event ID when retrying a request. Missing token counts or costs must not be invented.',
-    action: 'See HTTPS setup',
+    note: 'The reporter skips identical retries. Keep your password and recovery code out of agent settings.',
+    action: 'See setup',
   },
 ]
 
@@ -89,8 +65,8 @@ export default function HomeConnectionTabs() {
         <h3>{selected.title}</h3>
         <span className="dh-status">{selected.automatic && <Check size={14} aria-hidden="true" />}{selected.status}</span>
         <p>{selected.description}</p>
-        <Link className="dh-text-link" to="/dashboard/personal#agent-guide">{selected.action}<ArrowUpRight size={17} /></Link>
-        {selected.id === 'custom-agent' && <a className="dh-contract-link" href="/downloads/event-contract.md">Read the full event contract <ArrowUpRight size={15} /></a>}
+        <Link className="dh-text-link" to="/dashboard/personal">{selected.action}<ArrowUpRight size={17} /></Link>
+        {selected.id === 'file' && <a className="dh-contract-link" href="/downloads/event-contract.md">Read the full event contract <ArrowUpRight size={15} /></a>}
       </div>
       <div className="dh-tool-steps"><ol>{selected.steps.map(([title, description]) => <li key={title}><h4>{title}</h4><p>{description}</p></li>)}</ol><p className="dh-tool-note">{selected.note}</p></div>
     </>}</div>)}

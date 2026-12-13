@@ -1,0 +1,15 @@
+{
+  "tag": "v0.2.0-alpha.3",
+  "artifacts": [
+    {
+      "name": "surstor-node.jar",
+      "path": "surstor-node/target/surstor-node.jar",
+      "sha256": "5947d66d09ce792c834c7f5e8a079ac8890a78e8debe3d91023f08a5a09e020d"
+    },
+    {
+      "name": "surstor-adapter-0.2.0-alpha.3-module.jar",
+      "path": "surstor-adapter/target/surstor-adapter-0.2.0-alpha.3-module.jar",
+      "sha256": "daa0e0f62ed8a4ba86e3404a9cd02507ff23d8c2253a5ccf83f08229fa326ff4"
+    }
+  ]
+}

@@ -11,9 +11,14 @@ services:
   - name: web
     image: website
     port: 8080
-    replicas: 2
+    replicas: 1
     resources:
-      cpu: 250m
-      memory: 256Mi
+      cpu: 1000m
+      memory: 3Gi
+    volume:
+      path: /data
+      size: 5Gi
+    env:
+      SURSTOR_PUBLIC_ORIGIN: https://surstor-dashboard-surstor.testing.lt
     ready:
       http: /healthz

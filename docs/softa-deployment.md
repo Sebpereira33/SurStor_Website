@@ -1,86 +1,54 @@
-# Deploying SurStor_Website on Softa
+# Softa deployment for SurStor_Dashboard
 
-The [project standard](SOFTA_HOSTING.md) is the original panel export. The
-[release contract](../softa-hosting.yaml) targets `Sebpereira33/SurStor_Website`
-on `main` for the **SurStor_Dashboard** project.
+The [original guide](SOFTA_HOSTING.md) describes the project before this release.
+The [contract](../softa-hosting.yaml) deploys `Sebpereira33/SurStor_Website` on
+`main`. The starter origin is https://surstor-dashboard-surstor.testing.lt.
 
-## What runs
+## Release
 
-The previous Vercel setup builds a Vite app into `dist` and runs four functions.
-The [Dockerfile](../Dockerfile) builds from the lockfile and source, ignoring the
-checked-in `dist`, local settings and dependencies. It runs the tests during
-build. The final stage contains Node 24, the rebuilt assets, the routing config
-and the server files. Node uses built-in modules at runtime.
+1. Validate the contract under **CI/CD → Check a contract**. Confirm one web
+   service, one replica, 1 CPU reservation, 3 GiB RAM and a new 5 GiB volume.
+   Wait for the integration workflow to pass before releasing. No SQL migration,
+   historical import or external database is needed.
+2. On **Workloads → web → Environment variables** set **SURSTOR_MASTER_KEY_B64**
+   as a **secret**. Generate 32 random bytes with a cryptographic generator
+   and base64-encode them. Keep a separate encrypted backup outside the volume.
+   The app refuses to start without this key. If the panel creates the workload
+   only after its first build, set the secret there and let it restart. Never
+   regenerate a key for an existing store. No Supabase variables are required.
+3. Verify `/healthz` returns success and `/vault/version.txt` matches the commit.
+   Verify `/`, `/dashboard`, `/sign-in`, `/sign-up` and `/dashboard/personal`.
+   Vault uses username and password registration with a recovery code. No
+   email delivery, provider login or legacy token reuse is supported.
+4. The public Vercel build sends `/vault/` to the same Softa origin. Only
+   use the Softa address for Vault API calls. For a future domain change,
+   update the Vercel redirect and SURSTOR_PUBLIC_ORIGIN together. Never
+   forward credentials between origins. Keep the old resource disconnected
+   once verified. Retiring a linked billing resource is a separate operation.
 
-[server.mjs](../server.mjs) listens on port 8080. It serves only built files and
-the application paths from `vercel.json`, and adapts the existing handlers for
-`/api/dashboard-config`, `/api/agent-session`, `/api/check-connection` and
-`/api/events`. The service runs as UID/GID 10001 with a read-only root, logs to
-stdout/stderr and drains requests on SIGTERM. Two stateless replicas can roll
-independently. There is no worker or local persistent state.
+## Storage and boundaries
 
-`GET /healthz` identifies the running commit and checks that the web process
-started with a built entry page and loaded handlers. The site and sample
-dashboard can run before configuration. Personal data and reporting require
-Supabase. Readiness does not prove that those external services are reachable.
+Nginx serves the public site and encrypted client on port 8080. Only Vault
+account and MCP paths reach the gateway on 127.0.0.1:8090. The gateway binds
+exclusively to loopback. Keeping nginx and Java under one supervisor preserves
+this boundary on Softa, which creates one pod per service. The supervisor
+forwards termination and removes the temporary key copy. The storage secret
+is removed from the child environment. Health checks reach the gateway.
 
-## Before the first push to main
+One writer owns `/data/accounts`, including the registry and encrypted Etch
+stores. CAD3/Lattice records carry signed metadata and client-encrypted
+payloads. The server still sees usernames, sizes, timing and opaque session
+tags. Browser keys stay on the client. No Memory peer listener is exposed.
+Updates briefly stop the writer. Never scale this service to multiple replicas.
 
-1. In **SurStor_Dashboard → CI/CD → Check a contract**, the organization must
-   validate the exact root `softa-hosting.yaml`. Confirm one image named
-   `website`, one service named `web` and sufficient quota for a rolling update.
-   A push to main can also trigger an existing Vercel deployment.
-2. Confirm outbound DNS and HTTPS from the web workload to the chosen Supabase
-   project. The server calls the project's Auth and REST endpoints. If blocked,
-   stop and ask Softa for outbound HTTPS support before releasing. Do not route
-   private requests through another host.
-3. Use a separate Supabase project for preview data. For an existing workspace,
-   check its migration history. For a fresh one, apply all six
-   [SQL migrations](../supabase/migrations/) once in filename order in Supabase.
-   The files target an external managed schema and include one-time setup.
-   No schema change is introduced here. This release does not rerun SQL on pod
-   startup or create a second PostgreSQL service. Supabase owns database backups.
-4. Allow the exact return address
-   `https://surstor-dashboard-surstor.testing.lt/dashboard/personal` in the
-   chosen Supabase project before testing sign-in. Keep existing production URLs.
-   For GitHub sign-in see [provider setup](github-sign-in.md). The OAuth callback
-   belongs to the chosen Supabase project. GitHub credentials stay in Supabase.
+This pilot allows up to 100 accounts, four concurrently open engines and
+2,000 records per account. The 5 GiB volume is shared. Monitor actual disk
+space, increase it before exhaustion and verify backup restores with an
+isolated volume and its matching key. A rollback changes images only.
+Before relying on snapshots, test a restore taken with the writer stopped.
+Do not use a running-volume snapshot as proof of application consistency.
 
-## First release
-
-After the first release, open **Workloads → web → Environment variables**.
-Use the following settings for the same Supabase project on both replicas.
-
-| Name | Panel setting | Purpose |
-| --- | --- | --- |
-| `SUPABASE_URL` | Plain HTTPS URL | Project origin |
-| `SUPABASE_PUBLISHABLE_KEY` | Public client key | Browser sign-in and workspace access |
-| `SUPABASE_SECRET_KEY` | **Secret** | Server-only reporting and session signing |
-
-For legacy projects use `SUPABASE_ANON_KEY` in place of the publishable key and
-`SUPABASE_SERVICE_ROLE_KEY` as the **secret** in place of the secret key.
-Choose one of each pair. Never use a privileged key as a browser key or a
-`VITE_` variable. Keep it out of Git, build arguments, logs and support messages.
-
-Open [the starter address](https://surstor-dashboard-surstor.testing.lt/)
-after the rollout. Check the version at `/healthz`, direct navigation to
-`/dashboard/personal`, successful sign-in and a token check from an isolated
-test account. The upload guide sets `SURSTOR_USAGE_URL` on the client. Existing
-clients must select the intended host explicitly. Verify a test upload, retry
-and workspace isolation before allowing real data. Reverting to a previous
-image in Softa leaves the Supabase schema and stored records intact.
-
-## Reproduce the build
-
-Run from a clean checkout on a Linux amd64 Docker host.
-
-```sh
-docker build --platform linux/amd64 --target runtime --build-arg APP_VERSION="$(git rev-parse HEAD)" -t surstor-website:check .
-docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --tmpfs /tmp -p 127.0.0.1:8080:8080 surstor-website:check
-```
-
-In a second terminal run `curl -f http://127.0.0.1:8080/healthz`. To test
-without Docker use Node 24, `npm ci`, `npm run build`,
-`node --test --test-concurrency=1 tests/*.test.mjs` and `npm start`.
-The tests use a loopback HTTP server, synthetic data and an in-memory database.
+The Docker build uses the model-free Maven profile and the frontend suites.
+The GitHub workflow separately tests real browser registration, usage, lock,
+account isolation, reporter interoperability and restart persistence with
+synthetic data on loopback. Docker is needed for those tests.

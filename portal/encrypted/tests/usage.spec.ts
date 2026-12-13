@@ -1,0 +1,90 @@
+import { test, expect } from '@playwright/test';
+import { decimal, fingerprint, knownTotal, loadUsage, micros, modelGroups, parseImport, snapshotOf, storeInput, validateEvent } from '../src/usage';
+import { prepareRegistration, encryptArtifact, decryptArtifact } from '../../../vault/frontend/src/vault-crypto';
+import type { Artifact } from '../../../vault/frontend/src/types';
+import type { SurStorApi } from '../../../vault/frontend/src/api';
+
+const event = (extra = {}) => ({ version: 1, event_id: '12345678-1234-4321-8123-123456789012',
+  occurred_at: '2026-01-01T10:00:00.123456Z', provider: 'anthropic', model: 'model-a', integration: 'claude-code',
+  usage_source: 'harness_event', usage_status: 'reported', input_tokens: 1200, output_tokens: 45,
+  cache_read_tokens: 1000, cache_write_tokens: 100, cost: null, ...extra });
+const artifact = (raw: unknown, id = 'a'.repeat(64)): Artifact => ({ id, content: JSON.stringify({ format: 'surstor-usage/1', event: raw }), contentFormat: 'text',
+  metadata: { cell2Id: id, sessionId: 'usage', agentId: 'agent', timestamp: 0 } });
+
+test('normalizes timestamps, decimal precision, IDs and optional fields without losing microseconds', () => {
+  const a = validateEvent(event({ cost: { amount: '0.10', currency: 'USD', kind: 'provider_reported', pricing_version: null } }));
+  const b = validateEvent({ ...a, occurred_at: '2026-01-01T12:00:00.123456+02:00', cost: { ...a.cost!, amount: '0.100000' } });
+  expect(fingerprint(a)).toBe(fingerprint(b));
+  expect(a.occurred_at).toBe('2026-01-01T10:00:00.123456Z');
+  expect(decimal(micros('0.1') + micros('0.2'))).toBe('0.300000');
+});
+
+test('rejects secrets, extra fields, cache overflow, false unknown counts and future timestamps', () => {
+  for (const patch of [{ model: 'sk-private' }, { prompt: 'never send' }, { cache_write_tokens: 201 },
+    { usage_status: 'unknown' }, { occurred_at: '2999-01-01T00:00:00Z' }, { input_tokens: 1.5 },
+    { cost: { amount: '-1', currency: 'USD', kind: 'estimated', pricing_version: null } }]) {
+    expect(() => validateEvent(event(patch))).toThrow();
+  }
+});
+
+test('encrypted usage round-trips all fields without disclosing model or counts', async () => {
+  const { keys } = await prepareRegistration('synthetic testing passphrase');
+  const input = storeInput(validateEvent(event({ model: 'private-model-marker-671' })));
+  const wire = await encryptArtifact(keys, input);
+  expect(JSON.stringify(wire)).not.toContain('private-model-marker-671');
+  expect(JSON.stringify(wire)).not.toContain('input_tokens');
+  expect(await decryptArtifact(keys, wire, wire.sessionTag)).toEqual(input);
+  const other = await prepareRegistration('another synthetic testing passphrase');
+  await expect(decryptArtifact(other.keys, wire, wire.sessionTag)).rejects.toThrow();
+});
+
+test('deduplicates same events and excludes all versions of conflicting IDs', () => {
+  let s = snapshotOf([artifact(event()), artifact(event(), 'b'.repeat(64))]);
+  expect(s.records).toHaveLength(1); expect(s.duplicates).toBe(1);
+  s = snapshotOf([artifact(event()), artifact(event({ output_tokens: 46 }), 'b'.repeat(64))]);
+  expect(s.records).toHaveLength(0); expect(s.conflicts).toHaveLength(1);
+  expect(snapshotOf([artifact(event({ unexpected: true }))]).invalid).toBe(1);
+});
+
+test('keeps currencies and cost kinds separate; missing and zero prices remain distinct', () => {
+  const make = (id: number, cost: unknown) => artifact(event({ event_id: `12345678-1234-4321-8123-${String(id).padStart(12, '0')}`, cost }));
+  const s = snapshotOf([
+    make(1, { amount: '0.1', currency: 'USD', kind: 'provider_reported', pricing_version: null }),
+    make(2, { amount: '0.2', currency: 'USD', kind: 'provider_reported', pricing_version: null }),
+    make(3, { amount: '10', currency: 'USD', kind: 'estimated', pricing_version: 'test-v1' }),
+    make(4, { amount: '2', currency: 'EUR', kind: 'provider_reported', pricing_version: null }),
+    make(5, null), make(6, { amount: '0', currency: 'JPY', kind: 'provider_reported', pricing_version: null }),
+  ]);
+  const [group] = modelGroups(s.records);
+  expect(group.costs.get('USD:provider_reported')).toBe(300000n);
+  expect(group.costs.get('USD:estimated')).toBe(10000000n);
+  expect(group.costs.get('EUR:provider_reported')).toBe(2000000n);
+  expect(group.costs.has('JPY:provider_reported')).toBe(true);
+  expect(group.unpriced).toBe(1); expect(group.input).toBe(7200); expect(group.cache).toBe(6600);
+});
+
+test('validates complete imports before saving and handles NDJSON and duplicates', () => {
+  expect(parseImport([event(), event()].map(row => JSON.stringify(row)).join('\n'))).toHaveLength(1);
+  expect(() => parseImport(JSON.stringify([event(), event({ output_tokens: 90 })]))).toThrow('conflicts');
+  expect(() => parseImport(JSON.stringify([event(), { version: 2 }]))).toThrow('Event 2');
+  expect(() => parseImport('[]')).toThrow();
+});
+
+test('loading fails closed on changed pagination or lock and never silently returns partial totals', async () => {
+  const fake = { list: async ({ offset }: { offset: number }) => ({ total: offset ? 102 : 101, offset, items: [{ id: String(offset) }], limit: 100 }),
+    retrieve: async (id: string) => artifact(event(), id) } as unknown as SurStorApi;
+  await expect(loadUsage(fake)).rejects.toThrow('changed');
+  await expect(loadUsage(fake, () => false)).rejects.toThrow('locked');
+});
+
+
+test('unknown token totals stay distinct from measured zero', () => {
+  const counts = { cache_read_tokens: null, cache_write_tokens: null };
+  const missing = snapshotOf([artifact(event({ ...counts, usage_status: 'unknown', input_tokens: null, output_tokens: null }))]).records;
+  const measured = snapshotOf([artifact(event({ ...counts, input_tokens: 0, output_tokens: 0 }))]).records;
+  expect(knownTotal(missing, 'input_tokens')).toBeNull();
+  expect(modelGroups(missing)[0].hasCounts).toBe(false);
+  expect(knownTotal(measured, 'output_tokens')).toBe(0);
+  expect(modelGroups(measured)[0].hasCounts).toBe(true);
+  expect(knownTotal(measured, 'cache_read_tokens', 'cache_write_tokens')).toBeNull();
+});

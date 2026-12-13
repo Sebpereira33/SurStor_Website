@@ -1,9 +1,21 @@
 {
   "rewrites": [
-    { "source": "/sign-in", "destination": "/index.html" },
-    { "source": "/sign-up", "destination": "/index.html" },
-    { "source": "/dashboard/personal", "destination": "/index.html" },
-    { "source": "/dashboard", "destination": "/index.html" },
+    {
+      "source": "/sign-in",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/sign-up",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/dashboard/personal",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/dashboard",
+      "destination": "/index.html"
+    },
     {
       "source": "/local-memory",
       "destination": "/index.html"
@@ -13,5 +25,12 @@
       "destination": "/index.html"
     }
   ],
-  "outputDirectory": "dist"
+  "outputDirectory": "dist",
+  "redirects": [
+    {
+      "source": "/vault/:path*",
+      "destination": "https://surstor-dashboard-surstor.testing.lt/vault/:path*",
+      "permanent": false
+    }
+  ]
 }
