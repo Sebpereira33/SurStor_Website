@@ -209,7 +209,7 @@ class VaultClient:
             if self.bound:
                 self.request('api/auth/logout', {})
         finally:
-            self.keys = None; self.bound = {}; self.opener = None
+            self.keys = None; self.agent_seed = None; self.bound = {}; self.opener = None
 
 
 def read_events(path):

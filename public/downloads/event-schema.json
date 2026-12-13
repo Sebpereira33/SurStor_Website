@@ -23,6 +23,10 @@
       "type": "string",
       "format": "uuid"
     },
+    "session_id": {
+      "type": "string",
+      "format": "uuid"
+    },
     "project_id": {
       "type": "string",
       "format": "uuid"

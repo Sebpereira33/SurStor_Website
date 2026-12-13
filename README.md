@@ -7,9 +7,16 @@ The website also serves `/local-memory` and `/enterprise`.
 
 The dashboard starts with new accounts and an empty Etch volume. It does not
 import internal test data. Account creation uses a username, password and
-recovery code. Use [browser imports or the Python reporter](usage-bridge/encrypted-usage.md)
+recovery code. Use [upload-only agent keys, MCP, browser imports or the Python reporter](usage-bridge/encrypted-usage.md)
 for measured usage. The former email and OAuth sign-in flows, hosted upload
 tokens, REST ingestion endpoints and SQL dependencies have been removed.
+
+## Agent reporting
+
+From **Connect & import**, issue one upload-only key per tool. Follow the
+[setup instructions](usage-bridge/encrypted-usage.md) for Claude Code, Codex,
+Cursor, Claude Desktop and custom clients. The hooks are optional. The
+connector requires no dashboard password or recovery code.
 
 ## Development
 

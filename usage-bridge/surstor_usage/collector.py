@@ -10,7 +10,7 @@ import tempfile
 import uuid
 from decimal import Decimal
 
-from .model import validate
+from .model import validate, identifier
 from .vault_report import VaultError
 
 
@@ -39,6 +39,8 @@ def install(host, remove=False):
         raise VaultError('Add surstor-agent to your PATH before installing hooks.')
     args = [str(Path(exe).absolute()), 'hook', host]
     command = subprocess.list2cmdline(args) if os.name == 'nt' else shlex.join(args)
+    if os.name == 'nt' and host == 'claude-code':
+        command = "& '" + args[0].replace("'", "''") + "' hook claude-code"
     old = path.read_bytes() if path.exists() else None
     config = json.loads(old) if old is not None else {}
     hooks = config.setdefault('hooks', {})
@@ -47,7 +49,10 @@ def install(host, remove=False):
         groups[:] = [g for g in groups if not (len(g.get('hooks', [])) == 1 and
             g['hooks'][0].get('command') == command)]
         if not remove:
-            groups.append({'hooks':[{'type':'command','command':command,'timeout':60}]})
+            entry = {'type':'command','command':command,'timeout':60}
+            if os.name == 'nt' and host == 'claude-code':
+                entry['shell'] = 'powershell'
+            groups.append({'hooks':[entry]})
         if not groups:
             del hooks[name]
     if old is not None:
@@ -123,7 +128,7 @@ def collect(host, hook, client, state_dir=None):
                 if not isinstance(data,dict):
                     continue
                 if row.get('type') == 'turn_context':
-                    state['model'] = data.get('model')
+                    state['model'] = identifier(data['model']) if data.get('model') else None
                     continue
                 if row.get('type') != 'event_msg' or data.get('type') != 'token_count':
                     continue
@@ -137,10 +142,14 @@ def collect(host, hook, client, state_dir=None):
                 if item:
                     state['total'] = total
             if item:
-                batch[key] = item
+                # Ordering by last occurrence permits a durable checkpoint after each
+                # acknowledged request, even when a long session hits the write limit.
+                batch.pop(key, None)
+                batch[key] = (item, state.copy())
     if batch:
         reporter = client()
-        for item in batch.values():
+        for item, position in batch.values():
             reporter.report(item)
+            atomic(checkpoint, position)
     atomic(checkpoint,state)
     return len(batch)

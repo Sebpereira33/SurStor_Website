@@ -1,6 +1,6 @@
 # Usage event v1
 
-`examples/event.json` is synthetic metadata, not measured usage or a price quote.
+The example below uses fictional usage data. See the [JSON Schema](event-schema.json).
 All fields outside the documented schema are rejected. No free-form notes, raw
 provider responses, tool calls, prompts or responses are accepted.
 
@@ -10,6 +10,7 @@ provider responses, tool calls, prompts or responses are accepted.
 | event_id | Stable UUID per request; reuse for delivery retries |
 | occurred_at | ISO timestamp with timezone; normalized to UTC; future skew <=5 minutes |
 | provider / model / integration | Bounded identifiers, never paths, credentials or arbitrary descriptions |
+| session_id | Optional opaque session UUID for filtering reports by conversation |
 | project_id | Optional opaque UUID; no repository names or local paths |
 | usage_source | provider_response, inference_server, harness_event or manual |
 | usage_status | reported, estimated, incomplete or unknown |

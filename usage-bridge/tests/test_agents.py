@@ -60,6 +60,17 @@ class AgentTests(unittest.TestCase):
         self.assertIsNone(self.rows[0]['cost'])
         self.assertEqual(self.run_hook('codex'),0)
 
+    def test_failed_delivery_resumes_after_last_ack(self):
+        with self.path.open('w') as f:
+            for i in range(3):
+                print(json.dumps(dict(type='assistant',requestId=str(i),timestamp=STAMP,
+                    message=dict(model='claude-test',usage=dict(input_tokens=1,output_tokens=2)))),file=f)
+        with patch.object(self,'report',side_effect=[None,VaultError('Offline')]):
+            with self.assertRaises(VaultError):
+                self.run_hook('claude-code')
+        self.assertEqual(self.run_hook('claude-code'),2)
+        self.assertEqual(self.run_hook('claude-code'),0)
+
     def test_preserves_other_hooks(self):
         config = self.root/'settings.json'
         old = {'hooks':{'Stop':[{'hooks':[{'type':'command','command':'my-existing-hook'}]}]}, 'other':True}

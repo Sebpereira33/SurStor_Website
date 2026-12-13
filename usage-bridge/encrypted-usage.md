@@ -3,6 +3,114 @@
 Create a new workspace on the dashboard and save the recovery code privately.
 Existing email logins and device tokens are retired. Start with an empty account.
 
+## Upload-only agent setup
+
+In **Connect & import**, select a tool and give your device a recognizable name.
+Choose **Generate API key**. Copy the complete key before you close the page.
+The key contains the upload credential, workspace identifier and public encryption
+key. A trusted full Vault client token from Account settings is a different credential.
+
+Install [pipx](https://pipx.pypa.io/stable/installation/) with Python 3.11 or newer.
+Run this once in a terminal.
+
+```sh
+pipx install "https://github.com/Sebpereira33/SurStor_Website/archive/refs/heads/main.zip#subdirectory=usage-bridge"
+```
+
+For an older installation, use `pipx uninstall surstor-vault-report` before reinstalling.
+Setup prompts for your key without displaying it, checks upload permission without writing an
+event and saves the key in the system credential store under the tool name.
+Use a separate key per tool. Never paste the key into a chat, config file, command line or log.
+A headless client can instead inject `SURSTOR_USAGE_KEY` from a secret manager into
+the connector process alone. This environment variable takes priority over saved credentials.
+The connector sends records directly to the hosted SurStor workspace at
+`https://surstor-dashboard-surstor.testing.lt/vault/mcp` and refuses redirects.
+
+### Claude Code
+
+```sh
+surstor-agent setup claude-code
+surstor-agent check claude-code
+```
+
+### Codex
+
+```sh
+surstor-agent setup codex
+surstor-agent check codex
+```
+
+Setup for these two hosts installs user-wide Stop and SubagentStop hooks.
+Check the proposed commands in your host, then restart and approve the hooks.
+Codex users should review them in `/hooks`. Run a new request, then return to
+Usage. The unlocked overview checks for changes every 30 seconds while visible.
+Click Refresh to check immediately.
+
+**Collection scope.** The hook reads local JSONL transcripts when the host supplies a path
+in its configuration directory. This includes earlier entries in that session on first run.
+Claude Code groups assistant blocks by request ID and adds cache reads and writes to input.
+Codex uses per-request last_token_usage and ignores repeated cumulative counters.
+Codex transcript formats can change. If a tool omits session logs, model IDs or
+usable counts, collection can be incomplete. The connector recognizes standard
+Anthropic Claude Code and OpenAI Codex sessions. For a different provider, use
+explicit events with the correct provider. Prices are omitted unless provided
+by the source. The collector marks host USD cost estimates separately from
+provider-reported charges. Local checkpoints retain a byte offset and, for
+Codex, the last total and model. Prompts, file contents and tool results are
+never included in reports. Review the [Claude Code hooks](https://code.claude.com/docs/en/hooks)
+and [Codex hooks](https://developers.openai.com/codex/hooks/) documentation.
+
+To stop automatic collection, run `surstor-agent remove-hook claude-code` or
+`surstor-agent remove-hook codex`, then revoke the matching key. Setup preserves
+other entries and saves the original settings beside the file with a
+`.before-surstor` suffix. Remove the saved entry from your system credential store
+if you no longer need it. When changing workspaces use a fresh session.
+
+### Cursor, Claude Desktop and other MCP hosts
+
+Run `surstor-agent setup cursor` or `surstor-agent setup claude-desktop`.
+Merge this entry into [Cursor's MCP configuration](https://cursor.com/docs/mcp)
+at `~/.cursor/mcp.json`. For Claude Desktop use `claude_desktop_config.json`
+and replace `cursor` in args with `claude-desktop`.
+
+```json
+{"mcpServers":{"surstor-usage":{"command":"surstor-agent","args":["mcp","cursor"]}}}
+```
+
+Restart the host. If the executable is missing from the desktop app's PATH,
+use the full path returned by `where.exe surstor-agent` or `command -v surstor-agent`.
+For custom software run `surstor-agent setup custom` then
+`surstor-agent report custom --file usage.jsonl` or start `surstor-agent mcp custom`.
+The local stdio server exposes `surstor_check_connection` and `surstor_report_usage`.
+Pass one [measured event](event-contract.md) directly as tool arguments.
+MCP cannot measure usage by itself. Avoid using multiple reporters for one request.
+
+### Troubleshooting
+
+- **401** means the credential is expired, revoked or invalid. Generate another
+  key in Connect & import and run setup again. Keys expire after 30 days.
+- **429** means the workspace write limit was reached. Wait a minute. Hooks retry
+  from the last saved position at the next stop.
+- **413** means the workspace is full. The current pilot supports 2,000 records.
+- For a missing keyring, install or unlock an OS credential store. Never use a
+  plaintext keyring backend. Check the account and tool with the check command.
+- On a shared workstation, other programs running as your user may access saved
+  credentials. Revoke lost keys in **Connect & import → Active upload keys**.
+  Revocation prevents new uploads. Existing encrypted records remain readable.
+
+### How agent encryption works
+
+The browser derives an X25519 recipient key locally from the unlocked vault.
+Only its public part goes into the copied key. The connector uses a fresh ephemeral
+X25519 key per report, HKDF-SHA256 and AES-256-GCM. The server checks the upload
+credential and frame, then stores encrypted records in the account's existing Etch
+store. The dashboard validates the decrypted event before adding it to totals.
+The server sees timing, sizes and opaque retry identifiers. A key holder can
+submit inaccurate reports or consume storage, but cannot list records, decrypt
+previous uploads or manage the account. Identical resends with the same key
+use the same retry identifier. Different keys can consume extra storage for
+the same event. The dashboard deduplicates matching event IDs and excludes conflicts.
+
 ## Browser
 
 Select **Connect & import**, choose JSON or JSON Lines, check the number of
@@ -26,8 +134,7 @@ surstor-vault-report --url https://surstor-dashboard-surstor.testing.lt --userna
 The terminal prompts for the password. It authenticates using a derived proof,
 unlocks your encryption keys locally and encrypts each event before upload.
 Never place your password or recovery code in an agent configuration. The
-reporter uses the Vault gateway. Automatic collection and the old upload token
-endpoint are unavailable. Export a usage file from your tools first.
+reporter uses the Vault gateway. Use the agent connector above for automatic collection. This interactive command accepts files only.
 
 Identical retries are skipped. Correct conflicting IDs before reimporting.
 Use a single uploader per account. Simultaneous imports can leave duplicate
