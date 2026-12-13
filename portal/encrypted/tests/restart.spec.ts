@@ -10,7 +10,15 @@ test('browser reads and verifies the Python record after the server restarts', a
   await expect(page.getByText('2 / 2,000 stored records · pilot capacity')).toBeVisible();
   await page.getByLabel('Period').selectOption('all');
   await expect(page.getByRole('row').filter({ hasText: 'agent-upload-test' })).toContainText('1,234');
-  await expect(page.getByLabel('Session', { exact: true })).toBeVisible();
+  const sessions = page.getByRole('combobox', { name: 'Session', exact: true });
+  await sessions.selectOption({ index: 1 });
+  await expect(page.getByRole('row').filter({ hasText: 'python-encrypted-model' })).toHaveCount(0);
+  const upload = page.getByRole('row').filter({ hasText: 'agent-upload-test' });
+  await upload.getByRole('button', { name: 'View event' }).click();
+  await page.getByRole('button', { name: 'Verify stored evidence' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Content authentication and stored evidence verified' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await sessions.selectOption({ index: 0 });
   const row = page.getByRole('row').filter({ hasText: 'python-encrypted-model' });
   await expect(row).toContainText('1,234');
   await expect(row).toContainText('0.123456 USD');
