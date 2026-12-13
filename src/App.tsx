@@ -1,4 +1,4 @@
-import { Routes, Route } from 'react-router'
+import { Link, Routes, Route } from 'react-router'
 import Home from './pages/Home'
 import LocalMemory from './pages/LocalMemory'
 import DashboardHome from './pages/DashboardHome'
