@@ -36,8 +36,12 @@ forwards termination and removes the temporary key copy. The storage secret
 is removed from the child environment. Health checks reach the gateway.
 
 One writer owns `/data/accounts`, including the registry and encrypted Etch
-stores. CAD3/Lattice records carry signed metadata and client-encrypted
-payloads. The server still sees usernames, sizes, timing and opaque session
+stores. CAD3/Lattice records carry signed metadata and encrypted
+payloads. Local connector and browser uploads are encrypted on the device.
+When a user generates a Simple key, the remote MCP endpoint at
+`/vault/api/usage-mcp` can process that key’s usage metadata in memory
+before encrypting it to the workspace public key. Keep body and credential
+logging disabled at ingress. The server sees usernames, sizes, timing and opaque session
 tags. Browser keys stay on the client. No Memory peer listener is exposed.
 Updates briefly stop the writer. Never scale this service to multiple replicas.
 

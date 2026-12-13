@@ -121,3 +121,4 @@
   .usage-summary dd { font-size:21px; }
   .usage-switch button { padding:8px 12px; }
 }
+.usage-connect summary { cursor:pointer; font:500 18px/1.4 var(--heading); padding:8px 0; }
