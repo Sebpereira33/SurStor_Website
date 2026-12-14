@@ -1,3 +1,4 @@
+import { activity, dateOf, forecast, fromISO, summarize, timeline } from '../../../src/analytics/stats';
 import { test, expect } from '@playwright/test';
 import { decimal, fingerprint, knownTotal, loadUsage, micros, modelGroups, parseImport, snapshotOf, storeInput, validateEvent } from '../src/usage';
 import { prepareRegistration, encryptArtifact, decryptArtifact } from '../../../vault/frontend/src/vault-crypto';
@@ -87,4 +88,55 @@ test('unknown token totals stay distinct from measured zero', () => {
   expect(knownTotal(measured, 'output_tokens')).toBe(0);
   expect(modelGroups(measured)[0].hasCounts).toBe(true);
   expect(knownTotal(measured, 'cache_read_tokens', 'cache_write_tokens')).toBeNull();
+});
+
+const reportRow = (day:number, patch={}) => ({event:validateEvent(event({
+  occurred_at:new Date(2025, 0, day, 12).toISOString(),
+  cost:{amount:'0.100000', currency:'USD', kind:'provider_reported', pricing_version:null}, ...patch
+}))});
+const usd = 'USD:provider_reported';
+
+test('composition partitions inclusive input and weights reuse using only known cache reads', () => {
+  const totals = summarize([reportRow(1), reportRow(2,{input_tokens:800,cache_read_tokens:0,cache_write_tokens:0}),
+    reportRow(3,{cache_read_tokens:null,cache_write_tokens:null})],usd);
+  expect(totals.cache).toBe(50);
+  expect(totals.cacheSamples).toBe(2);
+  expect(totals.unresolved).toBe(1200);
+  expect(totals.fresh + totals.read + totals.write + totals.unresolved + totals.output).toBe(totals.tokens);
+  expect(totals.tokens).toBe(3335);
+});
+
+test('prices and averages stay separate by source and currency, including free and missing requests',()=>{
+  const unpriced = reportRow(2,{cost:null});
+  const free = reportRow(3,{cost:{...reportRow(1).event.cost,amount:'0'}});
+  const rows = [reportRow(1),free,unpriced,reportRow(4,{cost:{...reportRow(1).event.cost,currency:'EUR'}}),
+    reportRow(5,{cost:{...reportRow(1).event.cost,kind:'estimated', pricing_version:'v1'}})];
+  expect(summarize(rows,usd)).toMatchObject({cost:100000n, priced:2, average:0.05});
+  expect(summarize([free],usd).spend).toBe(0);
+  expect(summarize([unpriced],usd).spend).toBeNull();
+  expect(summarize(rows,'EUR:provider_reported').priced).toBe(1);
+  expect(summarize(rows,'USD:estimated').priced).toBe(1);
+});
+
+test('daily buckets preserve gaps, period boundaries and the longest consecutive streak',()=>{
+  const start=fromISO('2025-01-01');
+  const rows=[reportRow(1),reportRow(2),reportRow(2),reportRow(4)];
+  expect(dateOf(rows[0])).toBe(start);
+  const bins=timeline(rows,usd,start,start+3);
+  expect(bins.map(b=>b.count)).toEqual([1,2,0,1]);
+  expect(bins[2].tokens).toBeNull();
+  expect(activity(rows,start+3)).toMatchObject({longest:2,peak:2,mostActive:start+1});
+  expect(activity(rows,start+365).days.has(start)).toBe(false);
+  expect(timeline(rows,usd,start+2,start)).toEqual([]);
+  expect(timeline(rows,usd,start-50000,start+3).length).toBeLessThanOrEqual(90);
+});
+
+test('forecast uses full calendar days, requires enough history and rejects incomplete pricing',()=>{
+  const now=new Date(2025,0,8,12);
+  const rows=[reportRow(1),reportRow(4),reportRow(7),reportRow(8)];
+  expect(forecast(rows,usd,now).projected).toBeCloseTo(0.3*31/7);
+  expect(forecast(rows,usd,new Date(2025,0,7)).projected).toBeNull();
+  expect(forecast(rows.slice(1),usd,now).projected).toBeNull();
+  expect(forecast([...rows,reportRow(6,{cost:null})],usd,now).projected).toBeNull();
+  expect(forecast(rows,'EUR:estimated',now).projected).toBeNull();
 });

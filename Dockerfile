@@ -25,6 +25,7 @@ COPY portal/encrypted/package.json portal/encrypted/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY vault/frontend/ ./vault/frontend/
 COPY portal/encrypted/ ./portal/encrypted/
+COPY src/analytics/ ./src/analytics/
 COPY public/surstor-logo-transparent.png public/favicon.ico ./public/
 COPY portal/usage-validation.js ./portal/usage-validation.js
 WORKDIR /work/portal/encrypted

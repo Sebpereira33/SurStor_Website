@@ -1,33 +1,62 @@
-import ModelUsageChart from '@/components/ModelUsageChart'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
+import { ArrowUpRight } from 'lucide-react'
+import Analytics, { Filters } from '../analytics/Analytics'
+import { useReport } from '../analytics/useReport'
+import type { Row } from '../analytics/stats'
 import './usage-dashboard.css'
 
-// Fictional daily aggregates from a fixed 30-day sample. Null means unreported.
-const sample = [
-  {day: 2, model: 'Model A', tool: 'Editor', requests: 12, input: 8400, output: 2110, cost: 0.08, kind: 'Reported', currency: 'USD'},
-  {day: 1, model: 'Model B', tool: 'CLI', requests: 6, input: 3200, output: null, cost: null, kind: '', currency: ''},
-  {day: 0, model: 'Model A', tool: 'CLI', requests: 4, input: 1900, output: 730, cost: 0.03, kind: 'Estimated', currency: 'USD'},
-  {day: 9, model: 'Model B', tool: 'Editor', requests: 9, input: null, output: 1430, cost: 0.06, kind: 'Reported', currency: 'EUR'},
-  {day: 18, model: 'Model A', tool: 'Editor', requests: 7, input: 4100, output: 890, cost: null, kind: '', currency: ''},
-]
-const number = (n: number) => n.toLocaleString('en-US')
+// Entirely fictional requests. This route has no access to the private workspace.
+function example() {
+  const day = new Date()
+  const models = [
+    ['Sonnet', 'Anthropic', 'Claude Code', 3.2],
+    ['GPT-5', 'OpenAI', 'Codex', 2.4],
+    ['Gemini Flash', 'Google', 'Cursor', 0.75],
+    ['Haiku', 'Anthropic', 'Claude Code', 1.1],
+  ] as const
+  const rows:Row[] = []
+  let seed=1925
+  const random = () => ((seed=seed*16807%2147483647)/2147483647)
+  for (let i=0;i<365;i++) {
+    const weekend=day.getDay()===0 || day.getDay()===6
+    const count=i===0 ? 5 : random() < (weekend?0.5:0.08) ? 0 : Math.ceil(random()*(weekend?4:9))+1
+    for(let j=0;j<count;j++) {
+      const [model,provider,integration,rate]=models[i===0?j%4:Math.floor(random()**1.35*4)]
+      const input=Math.floor(12000+random()*80000), output=Math.floor(2200+random()*12200)
+      const read=Math.floor(input*(0.28+random()*0.55)),write=Math.floor(input*0.09)
+      rows.push({event:{occurred_at:day.toISOString(), provider, model, integration,
+        input_tokens:input, output_tokens:output, cache_read_tokens:read, cache_write_tokens:write,
+        cost:{amount:((input-read*0.9+output*4)*rate/1e6).toFixed(6),currency:'USD',kind:'estimated'}}})
+    }
+    day.setDate(day.getDate()-1)
+  }
+  return rows
+}
+
 export default function UsageDashboard() {
-  const [days, setDays] = useState(30), [model, setModel] = useState('All'), [tool, setTool] = useState('All')
+  const [sample] = useState(example)
+  const report = useReport(sample)
   useEffect(() => { const old = document.title; document.title = 'Usage dashboard | SurStor'; window.scrollTo(0,0); return () => { document.title = old } }, [])
-  const rows = sample.filter(r => r.day < days && (model === 'All' || r.model === model) && (tool === 'All' || r.tool === tool))
-  function tokens(key: 'input'|'output') { const values = rows.flatMap(r => r[key] === null ? [] : [r[key]]); return values.length ? number(values.reduce((a,b) => a+b,0)) : '—' }
-  const costs = new Map<string, number>(); rows.forEach(r => { if (r.cost !== null) { const k = `${r.currency} · ${r.kind}`; costs.set(k,(costs.get(k) ?? 0) + r.cost) } })
-  const requests = rows.reduce((n,r) => n+r.requests,0)
-  return <div className="usage-page"><header><Link to="/" className="usage-brand"><img src="/surstor-logo-transparent.png" alt="" width="36" height="36"/>SurStor</Link><Link to="/">Back to homepage</Link></header><main>
-    <p className="usage-kicker">SURSTOR / USAGE ANALYTICS</p><h1>Usage dashboard</h1><p className="usage-lead">See which models and tools account for your requests, tokens, and costs.</p>
-    <p><Link to="/dashboard/personal">Open my workspace →</Link></p>
-    <aside><strong>Sample workspace</strong><p>Explore fictional activity from a 30-day period. This preview never reads your prompts, saved outputs, or local usage records.</p></aside>
-    <section aria-label="Filter sample usage" className="usage-filters"><label>Sample period<select aria-label="Sample period" value={days} onChange={e=>setDays(Number(e.target.value))}><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option></select></label><label>Model<select aria-label="Model" value={model} onChange={e=>setModel(e.target.value)}>{['All','Model A','Model B'].map(v=><option key={v}>{v}</option>)}</select></label><label>Tool<select aria-label="Tool" value={tool} onChange={e=>setTool(e.target.value)}>{['All','Editor','CLI'].map(v=><option key={v}>{v}</option>)}</select></label><button onClick={()=>{setDays(30);setModel('All');setTool('All')}}>Reset filters</button></section>
-    <ModelUsageChart sample groups={rows.map(r=>({provider:'Sample',model:r.model,input:r.input,output:r.output}))} costs={rows.flatMap(r=>r.cost===null?[]:[{provider:'Sample',model:r.model,currency:r.currency,kind:r.kind==='Estimated'?'estimated':'provider_reported',amount:String(r.cost)}])} unpriced={rows.reduce((n,r)=>n+(r.cost===null?r.requests:0),0)}/>
-    <section className="usage-metrics" aria-label="Filtered usage">{[['Requests',number(requests)],['Known input tokens',tokens('input')],['Known output tokens',tokens('output')],['Unpriced requests',number(rows.reduce((n,r)=>n+(r.cost === null ? r.requests : 0),0))]].map(([k,v])=><article key={k}><span>{k}</span><strong>{v}</strong></article>)}</section>
-    <section className="usage-panel"><h2>Activity by model and tool</h2><p role="status">{requests ? `${requests} requests match your filters.` : 'No sample activity matches these filters.'} Missing counts appear as a dash.</p><div className="usage-scroll"><table><thead><tr>{['Sample day','Model','Tool','Requests','Input','Output'].map(v=><th key={v} scope="col">{v}</th>)}</tr></thead><tbody>{[...rows].sort((a,b)=>a.day-b.day).map(r=><tr key={r.day}><td>Day {30-r.day}</td><td>{r.model}</td><td>{r.tool}</td><td>{r.requests}</td><td>{r.input === null ? '—' : number(r.input)}</td><td>{r.output === null ? '—' : number(r.output)}</td></tr>)}</tbody></table></div></section>
-    <section className="usage-panel"><h2>Cost breakdown</h2><p>Reported costs and estimates are shown separately for each currency. An unpriced request has no supplied cost.</p>{costs.size ? <dl>{[...costs].map(([key,v])=><div key={key}><dt>{key}</dt><dd>{v.toFixed(2)}</dd></div>)}</dl> : <p>No priced requests in this selection.</p>}</section>
-    <p><Link to="/dashboard/personal">Import usage into your encrypted workspace →</Link></p>
-  </main></div>
+  return <div className="sr-demo">
+    <header><Link to="/"><img src="/surstor-logo-transparent.png" alt="" width="34" height="34"/>SurStor</Link>
+      <Link to="/dashboard/personal">Open my workspace <ArrowUpRight size={16}/></Link></header>
+    <main>
+      <h1>Usage dashboard</h1>
+      <p>Sample workspace · Explore a year of fictional activity. All prices are illustrative.</p>
+      <Filters report={report}/>
+      {report.rows.length ? <>
+        <Analytics report={report}/>
+        <h2>Recent activity</h2>
+        <div className="sr-demo-scroll"><table>
+          <thead><tr>{['Date','Model','Tool','Input','Output','Est. cost'].map(v=><th key={v}>{v}</th>)}</tr></thead>
+          <tbody>{report.rows.slice(0,10).map(({event:e},i)=><tr key={i}>
+            <td>{new Date(e.occurred_at).toLocaleDateString()}</td><td>{e.model}</td><td>{e.integration}</td>
+            <td>{e.input_tokens?.toLocaleString()}</td><td>{e.output_tokens?.toLocaleString()}</td><td>{e.cost?.amount} USD</td>
+          </tr>)}</tbody>
+        </table></div>
+      </> : <p>No sample activity matches these filters. Reset to see all models.</p>}
+      <Link to="/dashboard/personal">Open my workspace <ArrowUpRight size={16}/></Link>
+    </main>
+  </div>
 }

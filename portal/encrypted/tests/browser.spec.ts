@@ -79,6 +79,14 @@ test('real encrypted account imports, compares, verifies, locks and isolates usa
   expect(wire).toHaveLength(2);
   expect(wire.join('')).not.toContain('synthetic-model');
   expect(wire.join('')).not.toContain('input_tokens');
+  await expect(page.locator('.sr-summary')).toContainText('2,100');
+  await expect(page.locator('.sr-summary')).toContainText('83.3%');
+  await expect(page.locator('.sr-models tbody tr')).toHaveCount(2);
+  await page.getByRole('combobox', { name: 'Period', exact: true }).selectOption('90');
+  await expect(page.locator('.sr-bars button')).toHaveCount(90);
+  await page.getByRole('combobox', { name: 'Model', exact: true }).selectOption({index:1});
+  await expect(page.locator('.sr-models tbody tr')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
   await page.getByRole('button', { name: 'Price', exact: true }).click();
   await expect(page.getByText('0.123456 USD across 1 priced event')).toBeVisible();
   await page.getByRole('button', { name: 'View event' }).first().click();
