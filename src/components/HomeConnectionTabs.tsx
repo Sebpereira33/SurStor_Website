@@ -1,12 +1,24 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Link } from 'react-router'
-import { ArrowUpRight, Check, Terminal, FileUp } from 'lucide-react'
+import { ArrowUpRight, Check, Terminal, FileUp, Plug, Workflow } from 'lucide-react'
 
 const options = [
   {
-    id: 'agent', name: 'Agent', icon: Terminal, status: 'Simple mode', automatic: false,
-    title: 'Connect an agent.',
-    description: 'Connect a remote MCP server without installing a connector. Your agent needs access to measured token counts.',
+    id: 'hooks', name: 'Automatic', icon: Workflow, status: 'Local connector', automatic: true,
+    title: 'Claude Code or Codex',
+    description: 'The local connector reads token counts from session logs after each turn and encrypts the usage report on your device.',
+    steps: [
+      ['Choose your tool', 'In Connect & import, select Automatic, choose Claude Code or Codex and generate an upload-only key.'],
+      ['Install the connector', 'Run the setup commands shown in your workspace. Paste the key at the terminal prompt, then restart your tool.'],
+      ['Run one task', 'Approve the hooks if prompted. After the task finishes, open Usage and select Refresh to see the counts.'],
+    ],
+    note: 'The connector sends usage metadata only. Prompts, responses and file contents stay out of the report.',
+    action: 'Open workspace',
+  },
+  {
+    id: 'agent', name: 'Remote MCP', icon: Plug, status: 'Simple mode', automatic: false,
+    title: 'Connect an MCP client.',
+    description: 'Use Simple mode if your tool supports remote MCP and can report measured token counts. Connecting to MCP alone won’t collect usage.',
     steps: [
       ['Generate an API key', 'Open Connect & import and choose Simple. Generate an upload-only key.'],
       ['Add the server URL', 'Paste the URL and Bearer key into your agent’s remote MCP settings.'],
@@ -32,9 +44,9 @@ const options = [
     title: 'Report from your terminal.',
     description: 'Use the Python reporter for files exported by an agent or IDE. It encrypts each record on your computer.',
     steps: [
-      ['Set up the reporter', 'Open Connect & import and follow the Python installation instructions.'],
-      ['Check your connection', 'Run the connection check and enter your password at the local prompt.'],
-      ['Send a usage file', 'Run the reporter with your file, then refresh your dashboard.'],
+      ['Set up the reporter', 'In Connect & import, choose Automatic and Other tools. Generate a key and follow the setup instructions.'],
+      ['Check your connection', 'Enter the upload key at the setup prompt, then run surstor-agent check custom.'],
+      ['Send a usage file', 'Run surstor-agent report custom --file usage.jsonl with your file, then refresh Usage.'],
     ],
     note: 'The reporter skips identical retries. Keep your password and recovery code out of agent settings.',
     action: 'See setup',

@@ -84,6 +84,7 @@ export function AgentKeys() {
   }
   return <section className="agent-keys">
     <h2>Connect an agent</h2>
+    <p>Connect your AI harness, the tool that runs your agent. Choose Automatic for Claude Code or Codex. SurStor can’t read chats from browser tabs.</p>
     <div role="group" aria-label="Connection mode" className="agent-modes">
       <button type="button" aria-pressed={simple} disabled={busy || !!issued} onClick={() => { setSimple(true); setError(''); }}>Simple<span>No install</span></button>
       <button type="button" aria-pressed={!simple} disabled={busy || !!issued} onClick={() => { setSimple(false); setError(''); }}>Automatic<span>Local connector</span></button>
