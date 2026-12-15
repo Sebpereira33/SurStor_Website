@@ -1,8 +1,10 @@
+import { PricingInfo, useCatalog } from '../../../src/analytics/Catalog';
+import { estimate } from '../../../src/analytics/pricing';
 import Analytics, { Filters } from '../../../src/analytics/Analytics';
 import { useReport } from '../../../src/analytics/useReport';
 import { AgentKeys } from './AgentKeys';
 import logo from '../../../public/surstor-logo-transparent.png';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, BarChart3, FileUp, LockKeyhole, RefreshCw, ShieldCheck, UserRound } from 'lucide-react';
 import { AccountDialog, type WorkspaceProps } from '../../../vault/frontend/src/Accounts';
 import { api, ApiError } from '../../../vault/frontend/src/api';
@@ -19,10 +21,17 @@ export default function Dashboard({ accountSession, authEpoch, suspended, onSign
   const [progress, setProgress] = useState('');
   const [busy, setBusy] = useState(false); const [account, setAccount] = useState(false);
   const [view, setView] = useState<'overview' | 'connect'>('overview');
-  const report = useReport(snapshot?.records ?? []);
+  const catalog = useCatalog();
+  // Keep sealed event contents and fingerprints intact. Prices live only in this view.
+  const priced = useMemo(() => (snapshot?.records ?? []).map(record => {
+    const cost = estimate(record.event, catalog);
+    return cost ? { ...record, event: { ...record.event, cost } } : record;
+  }), [snapshot, catalog]);
+  const report = useReport(priced);
   const records = report.rows;
   const [staged, setStaged] = useState<UsageEvent[]>([]); const [notice, setNotice] = useState('');
   const [selected, setSelected] = useState<UsageRecord>(); const [verified, setVerified] = useState<{ id: string; message: string }>();
+  const calculated = selected && estimate(selected.event, catalog);
   const [eventPage, setEventPage] = useState(0);
   const detailsHeading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
@@ -132,10 +141,11 @@ export default function Dashboard({ accountSession, authEpoch, suspended, onSign
       </section> : <>
         <Filters report={report} capacity={snapshot?.artifacts}/>
         {snapshot && records.length === 0 ? <section className="usage-empty"><BarChart3 size={34}/><h2>{snapshot.records.length ? 'No events match these filters.' : 'Your private usage starts here.'}</h2><p>{snapshot.records.length ? 'Choose another period or tool to see your activity.' : 'Connect an agent or import a usage file. Your first event will appear here after it is saved.'}</p><button className="button primary" onClick={() => setView('connect')}>Connect & import</button></section> : snapshot && <>
+          <PricingInfo catalog={catalog} rows={records}/>
           <Analytics report={report}/>
-          <section className="usage-events" aria-label="Recent events"><div className="usage-section-head"><h2>Recent events</h2>{snapshot.duplicates > 0 && <span>{snapshot.duplicates} duplicate {snapshot.duplicates === 1 ? 'record' : 'records'} excluded</span>}</div><div className="usage-table-wrap"><table><thead><tr><th scope="col">Model / tool</th><th scope="col">Recorded usage</th><th scope="col">Input</th><th scope="col">Output</th><th scope="col">Cost</th><th scope="col">Details</th></tr></thead><tbody>{records.slice(eventPage * 20, eventPage * 20 + 20).map(r => <tr key={r.event.event_id}><td><strong>{r.event.model}</strong><small>{r.event.integration}</small></td><td>{r.event.usage_status}<small>{date(r.event.occurred_at)}</small></td><td data-label="Input">{r.event.input_tokens === null ? 'Unknown' : number(r.event.input_tokens)}</td><td data-label="Output">{r.event.output_tokens === null ? 'Unknown' : number(r.event.output_tokens)}</td><td data-label="Cost">{r.event.cost ? `${r.event.cost.amount} ${r.event.cost.currency}` : 'Not priced'}<small>{r.event.cost?.kind === 'estimated' ? 'Estimated' : r.event.cost ? 'Provider-reported' : ''}</small></td><td><button className="text-button" onClick={event => { opener.current = event.currentTarget; setSelected(r); setVerified(undefined); }}>View event</button></td></tr>)}</tbody></table></div><div className="usage-pagination"><button className="button secondary" disabled={!eventPage} onClick={() => setEventPage(p => p - 1)}>Previous</button><span>Page {eventPage + 1} of {Math.max(1, Math.ceil(records.length / 20))}</span><button className="button secondary" disabled={(eventPage + 1) * 20 >= records.length} onClick={() => setEventPage(p => p + 1)}>Next</button></div></section>
+          <section className="usage-events" aria-label="Recent events"><div className="usage-section-head"><h2>Recent events</h2>{snapshot.duplicates > 0 && <span>{snapshot.duplicates} duplicate {snapshot.duplicates === 1 ? 'record' : 'records'} excluded</span>}</div><div className="usage-table-wrap"><table><thead><tr><th scope="col">Model / tool</th><th scope="col">Recorded usage</th><th scope="col">Input</th><th scope="col">Output</th><th scope="col">Cost</th><th scope="col">Details</th></tr></thead><tbody>{records.slice(eventPage * 20, eventPage * 20 + 20).map(r => <tr key={r.event.event_id}><td><strong>{r.event.model}</strong><small>{r.event.integration}</small></td><td>{r.event.usage_status}<small>{date(r.event.occurred_at)}</small></td><td data-label="Input">{r.event.input_tokens === null ? 'Unknown' : number(r.event.input_tokens)}</td><td data-label="Output">{r.event.output_tokens === null ? 'Unknown' : number(r.event.output_tokens)}</td><td data-label="Cost">{r.event.cost ? `${r.event.cost.amount} ${r.event.cost.currency}` : 'Not priced'}<small>{r.event.cost?.kind === 'estimated' ? 'Estimated' : r.event.cost ? 'Provider-reported' : ''}</small></td><td><button className="text-button" onClick={event => { opener.current = event.currentTarget; setSelected(snapshot.records.find(original => original.artifact.id === r.artifact.id)); setVerified(undefined); }}>View event</button></td></tr>)}</tbody></table></div><div className="usage-pagination"><button className="button secondary" disabled={!eventPage} onClick={() => setEventPage(p => p - 1)}>Previous</button><span>Page {eventPage + 1} of {Math.max(1, Math.ceil(records.length / 20))}</span><button className="button secondary" disabled={(eventPage + 1) * 20 >= records.length} onClick={() => setEventPage(p => p + 1)}>Next</button></div></section>
         </>}
-        {selected && <section className="usage-detail" aria-label="Selected event"><div className="usage-section-head"><h2 tabIndex={-1} ref={detailsHeading}>Event details</h2><button className="text-button" onClick={() => { setSelected(undefined); opener.current?.focus(); }}>Close</button></div><pre>{JSON.stringify(selected.event, null, 2)}</pre><div className="usage-actions"><button className="button secondary" onClick={() => void verifyRecord(selected)}><ShieldCheck size={16}/>Verify stored evidence</button><button className="button secondary" onClick={() => void exportRecordSession(selected)}><ArrowDownToLine size={16}/>Export encrypted session</button></div><p role="status">{verified?.id === selected.artifact.id ? verified.message : ''}</p><p className="usage-muted">Exports include other records in the same storage session and remain encrypted. Keep your encrypted key backup separately.</p></section>}
+        {selected && <section className="usage-detail" aria-label="Selected event"><div className="usage-section-head"><h2 tabIndex={-1} ref={detailsHeading}>Event details</h2><button className="text-button" onClick={() => { setSelected(undefined); opener.current?.focus(); }}>Close</button></div>{calculated && <p>Dashboard estimate · {calculated.amount} USD · {calculated.pricing_version}. The original record below has no supplied cost.</p>}<pre>{JSON.stringify(selected.event, null, 2)}</pre><div className="usage-actions"><button className="button secondary" onClick={() => void verifyRecord(selected)}><ShieldCheck size={16}/>Verify stored evidence</button><button className="button secondary" onClick={() => void exportRecordSession(selected)}><ArrowDownToLine size={16}/>Export encrypted session</button></div><p role="status">{verified?.id === selected.artifact.id ? verified.message : ''}</p><p className="usage-muted">Exports include other records in the same storage session and remain encrypted. Keep your encrypted key backup separately.</p></section>}
       </>}
       <footer className="usage-footer"><span>Private dashboard</span><button className="text-button" onClick={() => onSignedOut('Signed out on this device.', auth.logout())}>Sign out</button></footer>
     </main>{account && <AccountDialog session={accountSession} onClose={() => setAccount(false)} onSignedOut={onSignedOut}/>}

@@ -1,3 +1,4 @@
+import { bundled, estimate, validCatalog } from '../../../src/analytics/pricing';
 import { activity, dateOf, forecast, fromISO, summarize, timeline } from '../../../src/analytics/stats';
 import { test, expect } from '@playwright/test';
 import { decimal, fingerprint, knownTotal, loadUsage, micros, modelGroups, parseImport, snapshotOf, storeInput, validateEvent } from '../src/usage';
@@ -139,4 +140,33 @@ test('forecast uses full calendar days, requires enough history and rejects inco
   expect(forecast(rows.slice(1),usd,now).projected).toBeNull();
   expect(forecast([...rows,reportRow(6,{cost:null})],usd,now).projected).toBeNull();
   expect(forecast(rows,'EUR:estimated',now).projected).toBeNull();
+});
+test('catalog pricing accounts for cache reads, writes and standard output exactly once', () => {
+  const e = validateEvent(event({model:'claude-sonnet-4-6', occurred_at:'2026-12-15T00:00:00Z'}));
+  expect(estimate(e, bundled)).toMatchObject({amount:'0.001650', currency:'USD',kind:'estimated'});
+  expect(e.cost).toBeNull();
+  expect(estimate({...e,cost:{currency:'USD',amount:'0',kind:'provider_reported'}},bundled)).toBeNull();
+  expect(estimate({...e,model:'unknown'},bundled)).toBeNull();
+  expect(estimate({...e,provider:'local'},bundled)).toBeNull();
+  expect(estimate({...e,input_tokens:null},bundled)).toBeNull();
+  expect(estimate({...e,occurred_at:'2026-12-14T23:59:59Z'},bundled)).toBeNull();
+});
+
+test('selects the applicable context tier and preserves price versions by UTC event day',()=>{
+  const e = validateEvent(event({provider:'openai',model:'gpt-5.4',occurred_at:'2026-12-15T09:00:00Z',
+    cache_read_tokens:0,cache_write_tokens:0,input_tokens:272000,output_tokens:0}));
+  expect(estimate(e,bundled)?.amount).toBe('0.680000');
+  expect(estimate({...e,input_tokens:272001},bundled)?.amount).toBe('1.360005');
+  expect(estimate({...e,cache_write_tokens:25},bundled)).toBeNull();
+  const later = {...e,occurred_at:'2026-12-16T00:00:01Z'};
+  expect(estimate(later,bundled)).toBeNull();
+  expect(estimate(later,{checked:'2026-12-17',versions:[
+    {...bundled.versions[0],through:'2026-12-15'}, {...bundled.versions[0],from:'2026-12-17'}
+  ]})).toBeNull();
+  const catalog={checked:'2026-12-16',versions:[...bundled.versions,{from:'2026-12-16',
+    rates:{'openai/gpt-5.4':[{above:0,input:1000000,output:1000000}]}}]};
+  expect(estimate(e,catalog)?.amount).toBe('0.680000');
+  expect(estimate(later,catalog)?.amount).toBe('0.272000');
+  expect(validCatalog({...bundled,versions:[]})).toBe(false);
+  expect(validCatalog({...bundled,versions:[{from:bundled.checked,rates:{'x/y':[{above:0,input:-2,output:10}]}}]})).toBe(false);
 });

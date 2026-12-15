@@ -9,6 +9,7 @@ volume="surstor-private-test-$suffix"
 key="$(openssl rand -base64 32)"
 cleanup() { docker stop --time 90 "$container" >/dev/null 2>&1 || true; docker rm "$container" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
+python3 -B -m unittest discover -s portal/encrypted/container -p 'test_prices.py'
 docker build --build-arg APP_VERSION="${GITHUB_SHA:-$(git rev-parse HEAD)}" -f Dockerfile -t surstor-private-dashboard:pilot .
 docker build --target frontend -f Dockerfile -t surstor-private-dashboard-tests:pilot .
 docker volume create "$volume" >/dev/null
@@ -28,6 +29,7 @@ curl --fail --silent http://127.0.0.1:18081/healthz >/dev/null
 }
 wait_for_gateway
 curl -fsS http://127.0.0.1:18081/vault/version.txt | grep -Fx "${GITHUB_SHA:-$(git rev-parse HEAD)}"
+curl -fsS http://127.0.0.1:18081/prices.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["versions"][-1]["rates"]'
 mkdir -p "$root/.cache/private-dashboard-review"
 docker run --rm --network host --ipc=host \
   --mount "type=bind,src=$root/.cache/private-dashboard-review,dst=/tmp/review" \

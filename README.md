@@ -22,6 +22,29 @@ to encrypt on the device and supports hooks for Claude Code and Codex. Follow th
 Cursor, Claude Desktop and custom clients. The hooks are optional. The
 connector requires no dashboard password or recovery code.
 
+## Model prices
+
+The private dashboard fills missing costs in the browser with standard USD text
+API estimates. It keeps the signed event, supplied cost and import fingerprint
+unchanged. Missing cache counts assume base input prices. Known cache reads and
+writes use separate rates, with the standard short duration for writes. The
+estimate excludes subscriptions, negotiated discounts, tool fees and storage.
+The public demo applies the latest rates to fictional usage.
+
+Softa runs `portal/encrypted/container/prices.py` on startup and at midnight UTC.
+It checks [LiteLLM](https://docs.litellm.ai/docs/proxy/model_cost_map) against
+[Models.dev](https://github.com/anomalyco/models.dev) and retries failures after
+six hours. Both feeds must agree on base rates. The updater reads public catalogs
+only. Allow HTTPS access to `raw.githubusercontent.com` and `models.dev`.
+The versioned file lives at `/data/pricing/catalog.json`, separate from account
+storage. Back it up with the volume. Only the public catalog is served at
+`/prices.json`. The browser uses the bundled snapshot until a valid update loads.
+
+Rate history begins on December 15, 2026. Version dates reflect successful UTC
+observations. A missed day stays unpriced. Check the catalog's `checked` date
+and the dashboard's pricing disclosure for coverage. The local development
+server uses the bundled snapshot.
+
 ## Development
 
 Use Node 24 and run `npm ci` then `npm run dev` to preview the public website.

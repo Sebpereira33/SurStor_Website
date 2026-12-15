@@ -146,3 +146,7 @@
   .sr-highlights strong{display:block}
 }
 @media(prefers-reduced-motion:reduce){.sr-bars span{transition:none}}
+.sr-pricing{margin:14px 0 0;font:500 13px/1.55 var(--heading,sans-serif);color:#365842;overflow-wrap:anywhere}
+.sr-pricing summary{cursor:pointer;padding:5px 0;width:fit-content}
+.sr-pricing summary:focus-visible{outline:2px solid #347655;outline-offset:3px}
+.sr-pricing p{margin:6px 0;max-width:80ch}

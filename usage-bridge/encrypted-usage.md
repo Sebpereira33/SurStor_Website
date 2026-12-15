@@ -149,7 +149,10 @@ Select **Connect & import**, choose JSON or JSON Lines, check the number of
 events and select **Encrypt and save**. Import only the usage fields described
 in [the event contract](event-contract.md). Omit prompts, tool arguments,
 responses and credentials. Each request needs a stable UUID. Include cache reads
-and writes in the input count. Missing prices are excluded from totals.
+and writes in the input count. If your tool omits a cost, the dashboard can estimate it
+in your browser when token counts and standard API rates are available for
+that model and date. Requests without a reported cost or a matching estimate
+are excluded from cost totals.
 
 ## Interactive Python reporter
 

@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/prices.json",
+      "destination": "https://surstor-dashboard-surstor.testing.lt/prices.json"
+    },
+    {
       "source": "/healthz",
       "destination": "https://surstor-dashboard-surstor.testing.lt/healthz"
     },

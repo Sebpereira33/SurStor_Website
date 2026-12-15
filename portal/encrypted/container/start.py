@@ -32,12 +32,16 @@ def main():
     data.mkdir(parents=True, exist_ok=True, mode=0o700)
     children = []
     stopping = False
+    price_job = None
+    next_check = 0
 
     def stop(_signal=None, _frame=None):
         nonlocal stopping
         if stopping:
             return
         stopping = True
+        if price_job and price_job.poll() is None:
+            price_job.terminate()
         # Stop accepting requests, then Java's existing shutdown hook flushes the tenant roots.
         for child in reversed(children):
             if child.poll() is None:
@@ -52,6 +56,22 @@ def main():
             '--max-open-vaults', '4', '--max-accounts', '100'], cwd='/opt/surstor'))
         children.append(subprocess.Popen(['nginx', '-g', 'daemon off;']))
         while not stopping and all(child.poll() is None for child in children):
+            # Refresh independently of login, traffic and the health of upstream feeds.
+            now = time.time()
+            if price_job is not None:
+                result = price_job.poll()
+                if result is not None:
+                    next_check = ((int(now) // 86400 + 1) * 86400 if result == 0 else now + 6 * 3600)
+                    price_job = None
+                elif time.monotonic() > deadline:
+                    price_job.kill()
+            elif now >= next_check:
+                try:
+                    price_job = subprocess.Popen([sys.executable, '-B', '/opt/surstor/prices.py'], env={})
+                    deadline = time.monotonic() + 120
+                except OSError:
+                    next_check = now + 6 * 3600
+                    print('Pricing update unavailable. Retrying in six hours.', file=sys.stderr)
             time.sleep(0.2)
         failed = not stopping
         stop()
@@ -62,6 +82,9 @@ def main():
         for child in children:
             if child.poll() is None:
                 child.kill(); child.wait()
+        if price_job and price_job.poll() is None:
+            price_job.kill()
+            price_job.wait()
         key_file.unlink(missing_ok=True)
 
 

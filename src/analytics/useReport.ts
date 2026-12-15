@@ -34,7 +34,8 @@ export function useReport<T extends Row>(all: T[]) {
   const rows = useMemo(() => valid ? scoped.filter(r => dateOf(r) >= start && dateOf(r) <= end) : [], [scoped,start,end,valid])
   const previous = useMemo(() => valid && period !== 'all' ? scoped.filter(r =>
     dateOf(r) >= start - (end - start + 1) && dateOf(r) < start) : [], [scoped, start, end, period, valid])
-  const sources = [...new Set(all.map(r => priceID(r.event)).filter(Boolean))].sort()
+  const sources = [...new Set(all.map(r => priceID(r.event)).filter(Boolean))].sort((a,b) =>
+    Number(a.endsWith(':estimated')) - Number(b.endsWith(':estimated')) || a.localeCompare(b))
   const price = source || sources.find(s => rows.some(r => priceID(r.event) === s)) || sources[0] || 'USD:provider_reported'
   const [currency, kind] = price.split(':')
   const budget = budgets[price] ?? ''

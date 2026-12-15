@@ -35,7 +35,7 @@ WORKDIR /work/vault/frontend
 RUN npm run build && npm test
 
 FROM eclipse-temurin:21-jre-jammy@sha256:9e5b452b9c76fa3d7bc9b641e628ac017c100159545afc1edaba3e4787480c05 AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends nginx python3 curl libstdc++6 \
+RUN apt-get update && apt-get install -y --no-install-recommends nginx python3 curl ca-certificates libstdc++6 \
     && rm -r /var/lib/apt/lists/* \
     && groupadd --gid 10001 surstor \
     && useradd --uid 10001 --gid 10001 --home-dir /tmp --no-create-home surstor
@@ -47,7 +47,7 @@ COPY --from=website /website/dist/ /usr/share/nginx/html/
 COPY --from=frontend /work/portal/encrypted/dist/ /usr/share/nginx/html/vault/
 COPY public/downloads/event-contract.md public/downloads/event-schema.json usage-bridge/encrypted-usage.md /usr/share/nginx/html/vault/
 COPY portal/encrypted/container/nginx.conf /etc/nginx/nginx.conf
-COPY portal/encrypted/container/start.py /opt/surstor/start.py
+COPY portal/encrypted/container/start.py portal/encrypted/container/prices.py src/analytics/prices.json /opt/surstor/
 ARG APP_VERSION
 RUN test -n "$APP_VERSION" && printf '%s\n' "$APP_VERSION" > /usr/share/nginx/html/vault/version.txt
 ENV APP_VERSION=$APP_VERSION JAVA_TOOL_OPTIONS="-Xmx2g -XX:ActiveProcessorCount=2 -Duser.home=/tmp"
