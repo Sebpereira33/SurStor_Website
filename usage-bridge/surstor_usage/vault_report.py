@@ -84,7 +84,7 @@ class VaultClient:
             if status == 401 and 'Authorization' in self.bound:
                 raise VaultError('Upload key rejected (401). Check for expiration or revocation.') from None
             if status == 401:
-                raise VaultError('Authentication failed. Check your Vault username and password.') from None
+                raise VaultError('Authentication failed. Check your Vault email or username and password.') from None
             raise VaultError(f'Vault request failed (HTTP {status}). A save may already exist; rerun the reporter to check before retrying.') from None
         except URLError:
             raise VaultError('Could not reach the Vault. A save may already exist; rerun to check before retrying.') from None
@@ -229,7 +229,7 @@ def read_events(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--url', required=True)
-    parser.add_argument('--username', required=True)
+    parser.add_argument('--username', required=True, help='Verified email or Vault username')
     parser.add_argument('--file')
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()

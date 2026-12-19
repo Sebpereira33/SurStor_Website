@@ -4,7 +4,7 @@ test('browser reads and verifies the Python record after the server restarts', a
   const seed = process.env.SYNTHETIC_ID;
   if (!seed) throw new Error('Run this check through test-integration.sh');
   await page.goto('/vault/');
-  await page.getByLabel('Username', { exact: true }).fill('python-' + seed.slice(0, 12));
+  await page.getByLabel('Email or username', { exact: true }).fill('python-' + seed.slice(0, 12));
   await page.getByLabel('Password', { exact: true }).fill('synthetic-' + seed);
   await page.getByRole('button', { name: 'Unlock vault', exact: true }).click();
   await expect(page.getByText('3 / 2,000 stored records · pilot capacity')).toBeVisible();

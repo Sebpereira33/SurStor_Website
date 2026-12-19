@@ -85,12 +85,14 @@ public final class AccountStore implements AutoCloseable {
     private record StoredApiToken(ApiToken info, String userId) {}
     private static final class State {
         final Map<String, Account> accounts = new HashMap<>();
+        // Existing username accounts can add one verified login alias without changing their vault ID.
+        final Map<String, String> aliases = new HashMap<>();
         final Map<String, StoredSession> sessions = new HashMap<>();
         final Map<String, StoredApiToken> tokens = new HashMap<>();
         State copy() {
             State result = new State();
             result.accounts.putAll(accounts); result.sessions.putAll(sessions);
-            result.tokens.putAll(tokens);
+            result.tokens.putAll(tokens); result.aliases.putAll(aliases);
             return result;
         }
     }
@@ -361,10 +363,33 @@ public final class AccountStore implements AutoCloseable {
         return result;
     }
     private Account find(String username) {
-        return state.accounts.values().stream().filter(a -> a.user.username.equals(username)).findFirst().orElse(null);
+        return state.accounts.values().stream().filter(a -> a.user.username.equals(username)
+            || username.equals(state.aliases.get(a.user.id))).findFirst().orElse(null);
     }
+    synchronized String email(User user) {
+        requireOpen();
+        String name = account(user).user.username;
+        return name.contains("@") ? name : state.aliases.get(user.id);
+    }
+
+    synchronized void linkEmail(Authenticated auth, String email, String currentProof) throws IOException {
+        requireOpen();
+        String normalized = EmailVerification.normalize(email);
+        if (auth == null || auth.apiToken || auth.expiresAt <= now()
+                || state.sessions.values().stream().noneMatch(s -> s.id.equals(auth.sessionId) && s.userId.equals(auth.user.id)))
+            throw new SecurityException();
+        Account current = account(auth.user);
+        if (!isProof(currentProof) || !AccountCrypto.verifyPassword(currentProof, current.salt, current.passwordHash))
+            throw new SecurityException();
+        if (email(auth.user) != null || find(normalized) != null) throw new IllegalArgumentException();
+        State next = cleanCopy();
+        next.aliases.put(auth.user.id, normalized);
+        commit(next);
+    }
+
     private static String username(String username) {
         if (username == null) throw new IllegalArgumentException("Username is required");
+        if (username.contains("@")) return EmailVerification.normalize(username);
         String normalized = username.toLowerCase(Locale.ROOT);
         if (!normalized.matches("[a-z0-9._-]{3,48}"))
             throw new IllegalArgumentException("Username must be 3–48 ASCII letters, digits, dots, underscores or hyphens");
@@ -464,7 +489,9 @@ public final class AccountStore implements AutoCloseable {
     private static byte[] encode(State state) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(bytes)) {
-            out.writeInt(3);
+            boolean emailAccounts = !state.aliases.isEmpty() ||
+                state.accounts.values().stream().anyMatch(a -> a.user.username.contains("@"));
+            out.writeInt(emailAccounts ? 4 : 3);
             out.writeInt(state.accounts.size());
             for (Account account : state.accounts.values()) {
                 User user = account.user;
@@ -485,6 +512,12 @@ public final class AccountStore implements AutoCloseable {
                 out.writeUTF(entry.getKey()); out.writeUTF(token.userId); out.writeUTF(token.info.id);
                 out.writeUTF(token.info.name); out.writeLong(token.info.createdAt); out.writeLong(token.info.expiresAt);
             }
+            if (emailAccounts) {
+                out.writeInt(state.aliases.size());
+                for (var entry : state.aliases.entrySet()) {
+                    out.writeUTF(entry.getKey()); out.writeUTF(entry.getValue());
+                }
+            }
         }
         if (bytes.size() > MAX_FILE_BYTES - 64) throw new IOException("Account database exceeded its size limit");
         return bytes.toByteArray();
@@ -493,10 +526,11 @@ public final class AccountStore implements AutoCloseable {
     private static State decode(byte[] bytes) throws IOException {
         State state = new State();
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
-            if (in.readInt() != 3) throw new IOException("Unsupported account database version");
+            int version = in.readInt();
+            if (version != 3 && version != 4) throw new IOException("Unsupported account database version");
             for (int remaining = count(in, MAX_CONFIGURED_ACCOUNTS); remaining > 0; remaining--) {
                 String id = uuid(in.readUTF()); String name = in.readUTF();
-                if (!username(name).equals(name)) throw new IOException("Invalid account name");
+                if ((version == 3 && name.contains("@")) || !username(name).equals(name)) throw new IOException("Invalid account name");
                 String role = in.readUTF(); if (!"user".equals(role)) throw new IOException("Unsupported account role");
                 User user = new User(id, name, role, in.readLong());
                 if (state.accounts.values().stream().anyMatch(a -> a.user.username.equals(name))) throw new IOException("Duplicate account");
@@ -516,6 +550,15 @@ public final class AccountStore implements AutoCloseable {
                 if (name.isBlank() || name.length() > 80 || name.chars().anyMatch(Character::isISOControl)) throw new IOException("Invalid token name");
                 ApiToken info = new ApiToken(id, name, in.readLong(), in.readLong());
                 if (info.createdAt >= info.expiresAt || state.tokens.put(hash, new StoredApiToken(info, owner)) != null) throw new IOException("Invalid token");
+            }
+            if (version == 4) {
+                for (int left = count(in, state.accounts.size()); left > 0; left--) {
+                    String id = owner(state, in.readUTF()), email = in.readUTF();
+                    if (!EmailVerification.normalize(email).equals(email) || state.accounts.get(id).user.username.contains("@")
+                            || state.accounts.values().stream().anyMatch(a -> a.user.username.equals(email))
+                            || state.aliases.containsValue(email) || state.aliases.put(id, email) != null)
+                        throw new IOException("Invalid email alias");
+                }
             }
             if (in.available() != 0) throw new IOException("Unexpected account data");
         }

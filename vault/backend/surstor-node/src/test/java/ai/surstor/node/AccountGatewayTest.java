@@ -33,11 +33,12 @@ class AccountGatewayTest {
     private final class Fixture implements AutoCloseable {
         final AccountStore accounts;
         final AccountGateway gateway;
-        Fixture() throws Exception {
+        Fixture() throws Exception { this(null); }
+        Fixture(EmailVerification mail) throws Exception {
             Path key = dir.resolve("master.key"); Files.write(key, AccountCrypto.random(32));
             accounts = new AccountStore(dir.resolve("data"), key);
             // Every exercised MCP call either serves static discovery or fails before tenant dispatch.
-            gateway = new AccountGateway(accounts, null, "127.0.0.1", 0, ORIGIN, "/vault");
+            gateway = new AccountGateway(accounts, null, "127.0.0.1", 0, ORIGIN, "/vault", mail);
         }
         Response request(String method, String path, Object body, Map<String, String> overrides) throws IOException {
             return raw(method, path, body == null ? "" : JSON.toString(body), overrides);
@@ -78,6 +79,86 @@ class AccountGatewayTest {
                 (String) response.json().get("csrfToken"), (String) user.get("id"));
         }
         @Override public void close() throws Exception { gateway.close(); accounts.close(); }
+    }
+
+    @Test void emailRegistrationRequiresAValidTicketAndLoginNeedsNoEmailDelivery() throws Exception {
+        String address = "test@example.com", proof = binary(32);
+        String[] inbox = new String[1];
+        try (Fixture f = new Fixture(new EmailVerification((to, code, link) -> {
+            assertEquals(address, to); assertFalse(link); assertNull(inbox[0]); inbox[0] = code;
+        }, java.time.Clock.systemUTC()))) {
+            String base = "/vault/api/auth/";
+            assertEquals("email", f.request("GET", base + "session", null, Map.of()).json().get("registrationMode"));
+            Map<String, Object> registration = new LinkedHashMap<>(Map.of("username", "legacy",
+                "authProof", proof, "recoveryAuthProof", binary(32), "keyEnvelope", envelope()));
+            assertEquals(422, f.request("POST", base + "register", registration, Map.of()).status);
+            registration.put("username", address);
+            registration.put("emailTicket", "invalid");
+            assertEquals(410, f.request("POST", base + "register", registration, Map.of()).status);
+            var request = Map.of("email", "Test@EXAMPLE.com", "purpose", "signup");
+            Response sent = f.request("POST", base + "email/request", request, Map.of());
+            assertEquals(200, sent.status, sent.body);
+            assertEquals(429, f.request("POST", base + "email/request", request, Map.of()).status);
+            var verify = Map.of("email", address, "purpose", "signup", "challenge", sent.json().get("challenge"), "code", inbox[0]);
+            Response result = f.request("POST", base + "email/verify", verify, Map.of());
+            assertEquals(200, result.status, result.body);
+            assertEquals(400, f.request("POST", base + "email/verify", verify, Map.of()).status);
+            registration.put("emailTicket", result.json().get("emailTicket"));
+            Response created = f.request("POST", base + "register", registration, Map.of());
+            assertEquals(201, created.status, created.body);
+            assertEquals(address, created.json().get("email"));
+            assertEquals(410, f.request("POST", base + "register", registration, Map.of()).status);
+            Response login = f.request("POST", base + "login", Map.of("username", "Test@example.com", "authProof", proof), Map.of());
+            assertEquals(200, login.status, login.body);
+            assertEquals(created.json().get("user"), login.json().get("user"));
+        }
+        try (AccountStore reopened = new AccountStore(dir.resolve("data"), dir.resolve("master.key"))) {
+            assertEquals(address, reopened.login(address, proof).user().username());
+        }
+    }
+
+    @Test void existingAccountKeepsUsernameAndRecoveryAfterLinkingVerifiedAddress() throws Exception {
+        String address = "alternate@example.com", proof = binary(32), recovery = binary(32);
+        String[] inbox = new String[1];
+        AccountStore.User original;
+        try (Fixture f = new Fixture(new EmailVerification((to, code, link) -> {
+            assertTrue(link); inbox[0] = code;
+        }, java.time.Clock.systemUTC()))) {
+            var session = f.accounts.register("legacy", proof, recovery, JSON.toString(envelope()));
+            original = session.user();
+            var headers = Map.of("Cookie", "surstor_vault_session=" + session.token(), "X-CSRF-Token",
+                session.csrfToken(), "X-SurStor-Account", original.id());
+            String base = "/vault/api/auth/email/";
+            var body = Map.of("email", address, "purpose", "link");
+            var missing = new LinkedHashMap<>(headers);
+            missing.remove("X-CSRF-Token");
+            assertEquals(403, f.request("POST", base + "request", body, missing).status);
+            Response sent = f.request("POST", base + "request", body, headers);
+            assertEquals(200, sent.status, sent.body);
+            var auth = f.accounts.authenticate(session.token());
+            assertThrows(SecurityException.class, () -> f.accounts.linkEmail(auth, address, binary(32)));
+            assertNull(f.accounts.email(original));
+            Response linked = f.request("POST", base + "verify", Map.of("purpose", "link", "email", address,
+                "challenge", sent.json().get("challenge"), "code", inbox[0], "currentAuthProof", proof), headers);
+            assertEquals(200, linked.status, linked.body);
+            assertEquals(address, f.accounts.email(original));
+            assertThrows(IllegalArgumentException.class, () -> f.accounts.register(address, proof, recovery, JSON.toString(envelope())));
+        }
+        try (AccountStore reopened = new AccountStore(dir.resolve("data"), dir.resolve("master.key"))) {
+            assertEquals(original, reopened.login(address, proof).user());
+            assertEquals(original, reopened.login("legacy", proof).user());
+            assertEquals(reopened.challenge("legacy"), reopened.challenge(address));
+            assertEquals(reopened.recoveryEnvelope("legacy", recovery), reopened.recoveryEnvelope(address, recovery));
+        }
+    }
+
+    @Test void disabledSenderDoesNotAllowUnverifiedAddresses() throws Exception {
+        try (Fixture f = new Fixture()) {
+            assertEquals(503, f.request("POST", "/vault/api/auth/email/request",
+                Map.of("email", "test@example.com", "purpose", "signup"), Map.of()).status);
+            assertEquals(422, f.request("POST", "/vault/api/auth/register", Map.of("username", "test@example.com",
+                "authProof", binary(32), "recoveryAuthProof", binary(32), "keyEnvelope", envelope()), Map.of()).status);
+        }
     }
 
     @Test void anonymousSessionIsSafeAndHostOriginAndRoutesFailClosed() throws Exception {

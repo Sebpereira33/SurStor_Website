@@ -18,13 +18,41 @@ The [contract](../softa-hosting.yaml) deploys `Sebpereira33/SurStor_Website` on
    regenerate a key for an existing store. No Supabase variables are required.
 3. Verify `/healthz` returns success and `/vault/version.txt` matches the commit.
    Verify `/`, `/dashboard`, `/sign-in`, `/sign-up` and `/dashboard/personal`.
-   Vault uses username and password registration with a recovery code. No
-   email delivery, provider login or legacy token reuse is supported.
+   Configure [verified email](#verified-email) to enable email registration.
+   Existing username accounts keep their passwords and recovery codes.
 4. The public Vercel build sends `/vault/` to the same Softa origin. Only
    use the Softa address for Vault API calls. For a future domain change,
    update the Vercel redirect and SURSTOR_PUBLIC_ORIGIN together. Never
    forward credentials between origins. Keep the old resource disconnected
    once verified. Retiring a linked billing resource is a separate operation.
+
+## Verified email
+
+1. Back up the volume and retain the original master key before enabling email.
+   The first saved email upgrades the encrypted account registry from v3 to v4.
+   This release reads both. Older binaries cannot open v4. To disable sending
+   without rolling back data, remove the sender key and restart this release.
+2. Verify the sending domain in [Resend](https://resend.com/docs/dashboard/domains/introduction).
+   The default sender is `noreply@surstor.net`. To use a verified subdomain,
+   set `SURSTOR_EMAIL_FROM` to a single mailbox on that subdomain.
+3. Add a sending-only key for the verified domain as the Softa web workload
+   **secret** `RESEND_API_KEY`. Keep it out of the frontend, repository and
+   logs. Allow outbound HTTPS to `api.resend.com`. Resend receives the
+   recipient and the verification email, including the short-lived code.
+4. Restart the workload. Check that `/sign-up` asks for email and that a
+   controlled inbox receives the code. Verify, save the separate recovery
+   code, create the account, sign out, then sign in with email and password.
+   No email is sent on ordinary login. Existing users can add one address
+   under **Your account → Email** with their current password and a code.
+   Both identifiers open the same vault. Email alone cannot recover it.
+
+With no sender key, registration uses usernames and existing verified logins
+continue to work. A configured sender that fails to deliver does not bypass
+verification. Codes expire after 10 minutes or five failed attempts. Resending
+invalidates the previous code. Verification grants another 10 minutes to finish
+registration. Pending challenges and grants are memory-only and expire on
+restart. Sending is limited to one per minute and four per hour per address,
+and 40 per hour across the service.
 
 ## Storage and boundaries
 
@@ -41,7 +69,7 @@ payloads. Local connector and browser uploads are encrypted on the device.
 When a user generates a Simple key, the remote MCP endpoint at
 `/vault/api/usage-mcp` can process that key’s usage metadata in memory
 before encrypting it to the workspace public key. Keep body and credential
-logging disabled at ingress. The server sees usernames, sizes, timing and opaque session
+logging disabled at ingress. The server sees email addresses, usernames, sizes, timing and opaque session
 tags. Browser keys stay on the client. No Memory peer listener is exposed.
 Updates briefly stop the writer. Never scale this service to multiple replicas.
 

@@ -24,7 +24,7 @@ async function register(page: Page, username: string, password: string) {
   return recoveryCode!;
 }
 async function unlock(page: Page, username: string, password: string) {
-  const name = page.getByLabel('Username', { exact: true });
+  const name = page.getByLabel('Email or username', { exact: true });
   if (await name.getAttribute('readonly') === null) await name.fill(username);
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Unlock vault', exact: true }).click();
@@ -158,7 +158,7 @@ test('user-held encryption survives unlock, password change and recovery without
   await expect(page.getByTestId('artifact-content')).toHaveText(first);
   await signOut(page);
   await page.getByRole('button', { name: 'Recover with a code', exact: true }).click();
-  await page.getByLabel('Username', { exact: true }).fill(username);
+  await page.getByLabel('Email or username', { exact: true }).fill(username);
   await page.getByLabel('Recovery code', { exact: true }).fill(recoveryCode);
   await page.getByLabel('New password', { exact: true }).fill(recoveredPassword);
   await page.getByLabel('Confirm password', { exact: true }).fill(recoveredPassword);

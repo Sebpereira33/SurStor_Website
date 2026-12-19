@@ -6,7 +6,7 @@ test('restored storage preserves both records and offline recovery can decrypt t
   test.setTimeout(180_000);
   const state = JSON.parse(await readFile('.cache/vault-browser-state.json', 'utf8')) as { username: string; password: string; recoveryCode: string; firstId: string; secondId: string; first: string; second: string };
   await page.goto('./');
-  await page.getByLabel('Username', { exact: true }).fill(state.username);
+  await page.getByLabel('Email or username', { exact: true }).fill(state.username);
   await page.getByLabel('Password', { exact: true }).fill(state.password);
   await page.getByRole('button', { name: 'Unlock vault', exact: true }).click();
   await expect(page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 90_000 });

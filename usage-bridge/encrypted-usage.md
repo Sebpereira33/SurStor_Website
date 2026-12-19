@@ -1,7 +1,8 @@
 # Encrypted usage reporting
 
 Create a new workspace on the dashboard and save the recovery code privately.
-Existing email logins and device tokens are retired. Start with an empty account.
+Use your verified email or existing Vault username for sign-in. The reporter's
+`--username` accepts either. Old Supabase credentials and tokens remain retired.
 
 ## Simple mode (no installation)
 
@@ -175,5 +176,5 @@ Identical retries are skipped. Correct conflicting IDs before reimporting.
 Use a single uploader per account. Simultaneous imports can leave duplicate
 encrypted records even though the dashboard deduplicates totals.
 Records are permanent in this release. The pilot supports up to 2,000 records
-per account and 1,000 events per file (1 MiB). The server can see usernames,
+per account and 1,000 events per file (1 MiB). The server can see email addresses, usernames,
 request times, encrypted record sizes and opaque session identifiers.

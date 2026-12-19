@@ -20,7 +20,7 @@ test('real encrypted account imports, compares, verifies, locks and isolates usa
   await page.goto('/');
   await page.getByRole('link', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL(/\/vault\/$/);
-  await expect(page.getByLabel('Username', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Email or username', { exact: true })).toBeVisible();
   for (const route of ['dashboard-config', 'agent-session', 'events', 'check-connection']) {
     const retired = await page.request.post('/api/' + route);
     expect(retired.status()).toBe(410);
@@ -125,11 +125,11 @@ test('real encrypted account imports, compares, verifies, locks and isolates usa
   await page.getByRole('button', { name: 'Next', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Event details' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await expect(page.getByLabel('Username', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Email or username', { exact: true })).toBeVisible();
   // A different browser session must see a login, never the first user's statistics.
   const second = await browser.newContext(); const other = await second.newPage();
   await other.goto('http://127.0.0.1:18081/vault/');
-  await expect(other.getByLabel('Username', { exact: true })).toBeVisible();
+  await expect(other.getByLabel('Email or username', { exact: true })).toBeVisible();
   await expect(other.getByText('synthetic-model-a')).toHaveCount(0);
   await second.close();
 });

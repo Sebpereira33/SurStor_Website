@@ -54,6 +54,7 @@ def main():
             '--bind', '127.0.0.1', '--port', '8090', '--data-dir', str(data),
             '--master-key-file', str(key_file), '--public-origin', origin, '--base-path', '/vault',
             '--max-open-vaults', '4', '--max-accounts', '100'], cwd='/opt/surstor'))
+        os.environ.pop('RESEND_API_KEY', None)
         children.append(subprocess.Popen(['nginx', '-g', 'daemon off;']))
         while not stopping and all(child.poll() is None for child in children):
             # Refresh independently of login, traffic and the health of upstream feeds.
