@@ -59,6 +59,18 @@ class NoRedirect(HTTPRedirectHandler):
         raise VaultError('The server redirected the request. Use its exact HTTPS origin.')
 
 
+def usage_summary(event):
+    """Only share reporting metrics. Date is UTC. The server hashes the retry ID per account."""
+    row = validate(event)
+    result = {key: row.get(key) for key in (
+        'event_id', 'provider', 'model', 'integration', 'usage_status',
+        'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens')}
+    result['occurred_at'] = row['occurred_at'][:10] + 'T00:00:00Z'
+    if row['cost']:
+        result['cost'] = {k: row['cost'][k] for k in ('currency', 'amount', 'kind')}
+    return result
+
+
 class VaultClient:
     def __init__(self, url):
         self.origin = origin(url)
@@ -66,6 +78,7 @@ class VaultClient:
         self.bound = {}
         self.keys = None
         self.counter = 0
+        self.analytics = False
 
     def request(self, path, body):
         req = Request(self.origin + '/vault/' + path, data=canonical(body).encode(), method='POST',
@@ -103,6 +116,7 @@ class VaultClient:
         base = hashlib.pbkdf2_hmac('sha256', password.encode(), decode(kdf['salt'], 32), 600000, 32)
         proof = encode(derive(base, vault_id, 'surstor/e2e/auth/v1'))
         session = self.request('api/auth/login', {'username': username, 'authProof': proof})
+        self.analytics = session.get('usageAnalytics') is True
         envelope = session['keyEnvelope']
         if envelope['vaultId'] != vault_id or envelope['kdf'] != kdf or envelope['version'] != 1:
             raise VaultError('Account key envelope changed. Sign in again.')
@@ -134,6 +148,12 @@ class VaultClient:
         wire = {'format': 'surstor-e2e/1', 'vaultId': vault_id, 'recordId': record_id, 'sessionTag': tag,
                 'iv': encode(iv), 'ciphertext': encode(AESGCM(content_key).encrypt(iv, canonical(payload).encode(), aad))}
         return {'content': canonical(wire), 'contentType': 'text', 'sessionId': tag, 'agentId': 'encrypted-client'}
+
+    def submission(self, event):
+        args = self.encrypt(event)
+        if self.analytics:
+            args['usageSummary'] = usage_summary(event)
+        return args
 
     def decrypt(self, record, expected_id):
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -197,11 +217,11 @@ class VaultClient:
             raise VaultError('This import exceeds the pilot capacity of 2,000 records.')
         for event in fresh.values():
             try:
-                self.tool('surstor_store', self.encrypt(event))
+                self.tool('surstor_store', self.submission(event))
             except WriteLimited:
                 print('Write limit reached. Resuming in one minute.', file=sys.stderr)
                 time.sleep(61)
-                self.tool('surstor_store', self.encrypt(event))
+                self.tool('surstor_store', self.submission(event))
         return {'saved': len(fresh), 'skipped': len(events) - len(fresh)}
 
     def close(self):

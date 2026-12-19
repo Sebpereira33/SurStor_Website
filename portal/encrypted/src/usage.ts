@@ -40,6 +40,16 @@ export function fingerprint(e: UsageEvent): string {
     e.usage_status, e.input_tokens, e.output_tokens, e.cache_read_tokens, e.cache_write_tokens, e.project_id ?? null, e.session_id ?? null,
     e.cost && [e.cost.amount, e.cost.currency, e.cost.kind, e.cost.pricing_version]]);
 }
+// Explicit allowlist. Do not spread the full event or the pricing metadata onto the wire.
+export function usageSummary(e: UsageEvent) {
+  return {
+    event_id: e.event_id, occurred_at: e.occurred_at.slice(0, 10) + 'T00:00:00Z',
+    provider: e.provider, model: e.model, integration: e.integration, usage_status: e.usage_status,
+    input_tokens: e.input_tokens, output_tokens: e.output_tokens,
+    cache_read_tokens: e.cache_read_tokens, cache_write_tokens: e.cache_write_tokens,
+    cost: e.cost && { amount: e.cost.amount, currency: e.cost.currency, kind: e.cost.kind },
+  };
+}
 export function storeInput(event: UsageEvent): StoreInput {
   return { content: JSON.stringify({ format: 'surstor-usage/1', event }), contentType: 'tool-result',
     sessionId: `usage/${event.occurred_at.slice(0, 10)}/${event.event_id.slice(0, 2)}`,

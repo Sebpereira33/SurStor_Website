@@ -46,9 +46,8 @@ export function localDiff(left: string, right: string): DiffResult {
 }
 
 /**
- * The only public vault adapter. `transport` receives ciphertext and opaque
- * identifiers only. Plaintext exists in this in-memory projection, never in a
- * server search/diff/capture call or a browser persistence API.
+ * The artifact is always encrypted. Dashboard imports may separately pass
+ * an explicit, limited operator summary. Never derive it from arbitrary vault content.
  */
 export function createEncryptedApi(transport: SurStorApi, getKeys: () => VaultKeys): SurStorApi {
   let currentKeys: VaultKeys | undefined;
@@ -167,12 +166,12 @@ export function createEncryptedApi(transport: SurStorApi, getKeys: () => VaultKe
       active(snapshot);
       return sessions;
     },
-    async store(input: StoreInput) {
+    async store(input: StoreInput, usageSummary?: Record<string, unknown>) {
       const snapshot = scope();
       const normalized: StoreInput = { ...input, sessionId: input.sessionId ?? 'default', contentType: input.contentType ?? 'text', agentId: input.agentId ?? '' };
       const envelope = await encryptArtifact(snapshot.keys, normalized);
       active(snapshot);
-      const result = await transport.store({ content: JSON.stringify(envelope), contentType: 'text', sessionId: envelope.sessionTag, agentId: 'encrypted-client' });
+      const result = await transport.store({ content: JSON.stringify(envelope), contentType: 'text', sessionId: envelope.sessionTag, agentId: 'encrypted-client' }, usageSummary);
       active(snapshot);
       return result;
     },

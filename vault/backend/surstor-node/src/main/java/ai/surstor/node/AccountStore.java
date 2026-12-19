@@ -462,8 +462,53 @@ public final class AccountStore implements AutoCloseable {
         catch (IOException e) { poisoned = true; throw e; }
     }
 
+    synchronized List<User> registeredUsers() {
+        requireOpen();
+        return state.accounts.values().stream().map(Account::user).sorted(Comparator.comparing(User::id)).toList();
+    }
+
+    private Path usageFile(String id) {
+        requireOpen();
+        if (!state.accounts.containsKey(id)) throw new IllegalArgumentException();
+        return directory.resolve("usage-" + id + ".enc");
+    }
+
+    private Map<String,String> readUsage(String id) throws IOException {
+        Path path = usageFile(id);
+        if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return new HashMap<>();
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) > 4 * 1024 * 1024)
+            throw new IOException("Invalid usage file");
+        byte[] raw;
+        try { raw = AccountCrypto.decrypt(masterKey, Files.readAllBytes(path)); }
+        catch (GeneralSecurityException e) { throw new IOException("Unreadable usage data", e); }
+        try { return UsageSummary.decode(id, raw); }
+        finally { Arrays.fill(raw, (byte) 0); }
+    }
+
+    synchronized void recordUsage(User user, UsageSummary summary) throws IOException {
+        String id = account(user).user.id;
+        var rows = readUsage(id);
+        String key = AccountCrypto.hashToken(id + ":" + summary.eventId());
+        String old = rows.get(key);
+        if (old != null && (old.isEmpty() || old.equals(summary.row()))) return;
+        if (old == null && rows.size() >= 2000) throw new IOException("Usage capacity reached");
+        // A reused ID with different usage is ambiguous. Exclude it permanently, even on later retries.
+        rows.put(key, old == null ? summary.row() : "");
+        persistEncrypted(usageFile(id), UsageSummary.encode(id, rows));
+    }
+
+    synchronized Map<String,Object> usageReport(String id) throws IOException {
+        var rows = readUsage(id);
+        var visible = rows.values().stream().filter(row -> !row.isEmpty()).map(JSON::jvm).toList();
+        return Map.of("rows", visible, "conflicts", rows.size() - visible.size());
+    }
+
     private void persist(State value) throws IOException {
-        byte[] plaintext = encode(value); byte[] envelope;
+        persistEncrypted(file, encode(value));
+    }
+
+    private void persistEncrypted(Path destination, byte[] plaintext) throws IOException {
+        byte[] envelope;
         try { envelope = AccountCrypto.encrypt(masterKey, plaintext); }
         catch (GeneralSecurityException e) { throw new IOException("Account encryption unavailable", e); }
         finally { Arrays.fill(plaintext, (byte) 0); }
@@ -475,7 +520,7 @@ public final class AccountStore implements AutoCloseable {
                 while (bytes.hasRemaining()) output.write(bytes);
                 output.force(true);
             }
-            Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             try (FileChannel parent = FileChannel.open(directory, StandardOpenOption.READ)) { parent.force(true); }
         } finally { Files.deleteIfExists(temporary); }
     }

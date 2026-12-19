@@ -2,6 +2,7 @@ import { PricingInfo, useCatalog } from '../../../src/analytics/Catalog';
 import { estimate } from '../../../src/analytics/pricing';
 import Analytics, { Filters } from '../../../src/analytics/Analytics';
 import { useReport } from '../../../src/analytics/useReport';
+import AdminUsage from './AdminUsage';
 import { AgentKeys } from './AgentKeys';
 import logo from '../../../public/surstor-logo-transparent.png';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -9,7 +10,7 @@ import { ArrowDownToLine, BarChart3, FileUp, LockKeyhole, RefreshCw, ShieldCheck
 import { AccountDialog, type WorkspaceProps } from '../../../vault/frontend/src/Accounts';
 import { api, ApiError } from '../../../vault/frontend/src/api';
 import { auth, lockAuthSession } from '../../../vault/frontend/src/auth';
-import { fingerprint, loadUsage, parseImport, storeInput, type Snapshot, type UsageEvent, type UsageRecord } from './usage';
+import { fingerprint, loadUsage, parseImport, storeInput, usageSummary, type Snapshot, type UsageEvent, type UsageRecord } from './usage';
 
 const number = (value: number | null) => value === null ? 'Unknown' : value.toLocaleString();
 const message = (e: unknown) => e instanceof Error ? e.message : 'Unable to load records. Try again.';
@@ -20,7 +21,7 @@ export default function Dashboard({ accountSession, authEpoch, suspended, onSign
   const [snapshot, setSnapshot] = useState<Snapshot>(); const [error, setError] = useState('');
   const [progress, setProgress] = useState('');
   const [busy, setBusy] = useState(false); const [account, setAccount] = useState(false);
-  const [view, setView] = useState<'overview' | 'connect'>('overview');
+  const [view, setView] = useState<'overview' | 'connect' | 'admin'>('overview');
   const catalog = useCatalog();
   // Keep sealed event contents and fingerprints intact. Prices live only in this view.
   const priced = useMemo(() => (snapshot?.records ?? []).map(record => {
@@ -94,13 +95,13 @@ export default function Dashboard({ accountSession, authEpoch, suspended, onSign
         if (!active(g)) return;
         if (existing.has(event.event_id)) { skipped++; continue; }
         setProgress(`Saving event ${saved + 1} of ${fresh.length}…`);
-        try { await api.store(storeInput(event)); }
+        try { await api.store(storeInput(event), accountSession.usageAnalytics ? usageSummary(event) : undefined); }
         catch (e) {
           if (!(e instanceof ApiError && e.status === 429 && e.definitelyNotSaved)) throw e;
           setProgress(`${saved} saved. The Vault allows 60 writes per minute. Resuming in one minute…`);
           await new Promise(resolve => setTimeout(resolve, 61000));
           if (!active(g)) return;
-          await api.store(storeInput(event));
+          await api.store(storeInput(event), accountSession.usageAnalytics ? usageSummary(event) : undefined);
         }
         saved++;
       }
@@ -127,17 +128,21 @@ export default function Dashboard({ accountSession, authEpoch, suspended, onSign
   return <div className="usage-shell">
     <a className="skip-link" href="#usage-main">Skip to usage</a>
     <header className="usage-header"><a href="/" className="usage-brand"><img src={logo} alt="" width="30" height="30"/>SurStor <span>Private dashboard</span></a><div className="usage-actions"><button className="button secondary" onClick={lockAuthSession}><LockKeyhole size={16}/>Lock</button><button className="button secondary" onClick={() => setAccount(true)}><UserRound size={16}/><span style={{maxWidth: 'min(35vw, 16rem)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{accountSession.user!.username}</span></button></div></header>
-    <nav className="usage-nav" aria-label="Workspace"><button aria-current={view === 'overview' ? 'page' : undefined} onClick={() => setView('overview')}><BarChart3 size={17}/>Usage</button><button aria-current={view === 'connect' ? 'page' : undefined} onClick={() => setView('connect')}><FileUp size={17}/>Connect & import</button><span><ShieldCheck size={15}/>Encrypted storage</span></nav>
+    <nav className="usage-nav" aria-label="Workspace"><button aria-current={view === 'overview' ? 'page' : undefined} onClick={() => setView('overview')}><BarChart3 size={17}/>Usage</button><button aria-current={view === 'connect' ? 'page' : undefined} onClick={() => setView('connect')}><FileUp size={17}/>Connect & import</button>
+      {accountSession.usageAdmin && <button aria-current={view === 'admin' ? 'page' : undefined} onClick={() => setView('admin')}><ShieldCheck size={17}/>Admin</button>}
+      <span><ShieldCheck size={15}/>Encrypted storage</span></nav>
     <main id="usage-main" className="usage-main">
+      {view === 'admin' ? (accountSession.usageAdmin && !suspended && <AdminUsage key={authEpoch} catalog={catalog}/>) : <>
       <div className="usage-title"><div><h1>{view === 'overview' ? 'Model usage' : 'Connect & import'}</h1><p>{view === 'overview' ? 'Compare model activity and costs in your unlocked workspace.' : 'Choose how to send usage to your private workspace.'}</p></div><button className="button secondary" disabled={busy} onClick={() => void refresh()}><RefreshCw size={16} className={busy ? 'spin' : ''}/>{busy ? 'Working…' : 'Refresh'}</button></div>
       {error && <p className="usage-error" role="alert">{error}</p>}{notice && <p className="usage-notice" role="status">{notice}</p>}
       {busy && <p role="status">{progress || 'Loading and authenticating encrypted records…'}</p>}
       {!!snapshot && (snapshot.conflicts.length > 0 || snapshot.invalid > 0) && <p className="usage-error" role="alert">{snapshot.conflicts.length} conflicting event IDs and {snapshot.invalid} invalid usage records are excluded from totals. Review your reporting source before relying on these figures.</p>}
       {view === 'connect' ? <section className="usage-connect">
+        {accountSession.usageAnalytics && <p className="usage-notice"><strong>Usage reporting is enabled.</strong> The administrator can see your account, UTC activity dates, models, providers, tools, token counts and costs for new reports. Your Vault contents stay encrypted. Leave prompts, responses and secrets out of usage fields.</p>}
         {!suspended && <AgentKeys key={authEpoch}/>}
         <section><h2>Import a usage file</h2><p>Choose JSON or JSON Lines using the <a href="/vault/event-contract.md">usage event contract</a>. Include only usage metadata. Leave out prompts, responses and credentials.</p><label className="usage-file">Usage file<input ref={fileInput} type="file" accept=".json,.jsonl,.ndjson,application/json" disabled={busy} onChange={event => void chooseFile(event.target.files?.[0])}/></label><p className="usage-muted">Up to 1 MiB and 1,000 events per import. Checking a file does not upload it.</p>{staged.length > 0 && <div className="usage-import-review"><strong>{staged.length} valid, unique events ready</strong><p>Saving encrypts these records and adds them permanently to your workspace. Existing identical events are skipped.</p><button className="button primary" disabled={busy} onClick={() => void saveImport()}>Encrypt and save {staged.length} events</button><button className="button secondary" disabled={busy} onClick={() => setStaged([])}>Cancel import</button></div>}</section>
         <section><details><summary>Optional terminal setup for file imports</summary><p>The encrypted reporter uses the same Vault account. Enter your password locally. The reporter sends a login proof and encrypted records.</p><pre><code>{'python3 -m pip install "https://github.com/Sebpereira33/SurStor_Website/archive/refs/heads/main.zip#subdirectory=usage-bridge"\nsurstor-vault-report --url ' + window.location.origin + ' --username YOUR_USERNAME --check\nsurstor-vault-report --url ' + window.location.origin + ' --username YOUR_USERNAME --file usage.json'}</code></pre><p>Use Python 3.11 or newer. Replace YOUR_USERNAME with your email or username and update the file path. The reporter prompts for your password, verifies existing events, and skips identical retries. <a href="/vault/encrypted-usage.md">Read the setup and privacy notes</a>.</p><p>MCP alone does not measure usage. Export real counts from your tool. Input tokens must include cache reads and writes. Run the reporter for each file you want to import.</p></details></section>
-        <section><h2>What stays private</h2><p>Simple mode lets the server process usage metadata before encryption. Local connectors and file imports encrypt it on your device. Charts are calculated in this tab after unlock. Signing out clears this view and its keys.</p><p>Email addresses, usernames, record sizes, record counts, and request timing remain visible to the service. Keep your recovery code and encrypted key backup. An administrator cannot recover your client key.</p><a href="/vault/event-schema.json">Download event JSON Schema</a></section>
+        <section><h2>What stays private</h2><p>Simple mode lets the server process usage metadata before encryption. Local connectors and file imports encrypt the full record on your device.{accountSession.usageAnalytics && ' They also send a separate usage summary for administration. Session and project IDs stay out of that summary.'} Charts are calculated in this tab after unlock. Signing out clears this view and its keys.</p><p>Email addresses, usernames, record sizes, record counts, and request timing remain visible to the service. Keep your recovery code and encrypted key backup. An administrator cannot recover your client key.</p><a href="/vault/event-schema.json">Download event JSON Schema</a></section>
       </section> : <>
         <Filters report={report} capacity={snapshot?.artifacts}/>
         {snapshot && records.length === 0 ? <section className="usage-empty"><BarChart3 size={34}/><h2>{snapshot.records.length ? 'No events match these filters.' : 'Your private usage starts here.'}</h2><p>{snapshot.records.length ? 'Choose another period or tool to see your activity.' : 'Connect an agent or import a usage file. Your first event will appear here after it is saved.'}</p><button className="button primary" onClick={() => setView('connect')}>Connect & import</button></section> : snapshot && <>
@@ -146,6 +151,7 @@ export default function Dashboard({ accountSession, authEpoch, suspended, onSign
           <section className="usage-events" aria-label="Recent events"><div className="usage-section-head"><h2>Recent events</h2>{snapshot.duplicates > 0 && <span>{snapshot.duplicates} duplicate {snapshot.duplicates === 1 ? 'record' : 'records'} excluded</span>}</div><div className="usage-table-wrap"><table><thead><tr><th scope="col">Model / tool</th><th scope="col">Recorded usage</th><th scope="col">Input</th><th scope="col">Output</th><th scope="col">Cost</th><th scope="col">Details</th></tr></thead><tbody>{records.slice(eventPage * 20, eventPage * 20 + 20).map(r => <tr key={r.event.event_id}><td><strong>{r.event.model}</strong><small>{r.event.integration}</small></td><td>{r.event.usage_status}<small>{date(r.event.occurred_at)}</small></td><td data-label="Input">{r.event.input_tokens === null ? 'Unknown' : number(r.event.input_tokens)}</td><td data-label="Output">{r.event.output_tokens === null ? 'Unknown' : number(r.event.output_tokens)}</td><td data-label="Cost">{r.event.cost ? `${r.event.cost.amount} ${r.event.cost.currency}` : 'Not priced'}<small>{r.event.cost?.kind === 'estimated' ? 'Estimated' : r.event.cost ? 'Provider-reported' : ''}</small></td><td><button className="text-button" onClick={event => { opener.current = event.currentTarget; setSelected(snapshot.records.find(original => original.artifact.id === r.artifact.id)); setVerified(undefined); }}>View event</button></td></tr>)}</tbody></table></div><div className="usage-pagination"><button className="button secondary" disabled={!eventPage} onClick={() => setEventPage(p => p - 1)}>Previous</button><span>Page {eventPage + 1} of {Math.max(1, Math.ceil(records.length / 20))}</span><button className="button secondary" disabled={(eventPage + 1) * 20 >= records.length} onClick={() => setEventPage(p => p + 1)}>Next</button></div></section>
         </>}
         {selected && <section className="usage-detail" aria-label="Selected event"><div className="usage-section-head"><h2 tabIndex={-1} ref={detailsHeading}>Event details</h2><button className="text-button" onClick={() => { setSelected(undefined); opener.current?.focus(); }}>Close</button></div>{calculated && <p>Dashboard estimate · {calculated.amount} USD · {calculated.pricing_version}. The original record below has no supplied cost.</p>}<pre>{JSON.stringify(selected.event, null, 2)}</pre><div className="usage-actions"><button className="button secondary" onClick={() => void verifyRecord(selected)}><ShieldCheck size={16}/>Verify stored evidence</button><button className="button secondary" onClick={() => void exportRecordSession(selected)}><ArrowDownToLine size={16}/>Export encrypted session</button></div><p role="status">{verified?.id === selected.artifact.id ? verified.message : ''}</p><p className="usage-muted">Exports include other records in the same storage session and remain encrypted. Keep your encrypted key backup separately.</p></section>}
+      </>}
       </>}
       <footer className="usage-footer"><span>Private dashboard</span><button className="text-button" onClick={() => onSignedOut('Signed out on this device.', auth.logout())}>Sign out</button></footer>
     </main>{account && <AccountDialog session={accountSession} onClose={() => setAccount(false)} onSignedOut={onSignedOut}/>}

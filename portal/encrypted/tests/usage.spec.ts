@@ -1,7 +1,8 @@
 import { bundled, estimate, validCatalog } from '../../../src/analytics/pricing';
 import { activity, dateOf, forecast, fromISO, summarize, timeline } from '../../../src/analytics/stats';
 import { test, expect } from '@playwright/test';
-import { decimal, fingerprint, knownTotal, loadUsage, micros, modelGroups, parseImport, snapshotOf, storeInput, validateEvent } from '../src/usage';
+import { summarize as summarizeAdmin, period } from '../src/admin';
+import { usageSummary, decimal, fingerprint, knownTotal, loadUsage, micros, modelGroups, parseImport, snapshotOf, storeInput, validateEvent } from '../src/usage';
 import { prepareRegistration, encryptArtifact, decryptArtifact } from '../../../vault/frontend/src/vault-crypto';
 import type { Artifact } from '../../../vault/frontend/src/types';
 import type { SurStorApi } from '../../../vault/frontend/src/api';
@@ -169,4 +170,32 @@ test('selects the applicable context tier and preserves price versions by UTC ev
   expect(estimate(later,catalog)?.amount).toBe('0.272000');
   expect(validCatalog({...bundled,versions:[]})).toBe(false);
   expect(validCatalog({...bundled,versions:[{from:bundled.checked,rates:{'x/y':[{above:0,input:-2,output:10}]}}]})).toBe(false);
+});
+
+test('operator projection omits private IDs and computes UTC activity without mixing currencies', () => {
+  const raw = validateEvent(event({ project_id: crypto.randomUUID(), session_id: crypto.randomUUID(),
+    cost: { amount: '0.105', currency: 'USD', kind: 'estimated', pricing_version: 'internal-1' } }));
+  const summary = usageSummary(raw);
+  expect(summary.occurred_at).toBe('2026-01-01T00:00:00Z');
+  expect(summary).not.toHaveProperty('session_id');
+  expect(summary).not.toHaveProperty('project_id');
+  expect(summary.cost).not.toHaveProperty('pricing_version');
+  expect(period('2026-01-01','week')).toBe('2025-12-29');
+  expect(period('2026-01-04','week')).toBe('2025-12-29');
+  expect(period('2026-01-05','week')).toBe('2026-01-05');
+  const a = { id:'one', username:'one', createdAt:0, conflicts:0, rows:[summary,
+    {...summary, cost:{currency:'EUR', amount:'1.50', kind:'provider_reported'}},
+    {...summary, cost:null}, {...summary, occurred_at:'2025-12-20T00:00:00Z'}] };
+  const b = { ...a, id:'two', username:'two', rows:[] };
+  const report = summarizeAdmin([a,b], bundled, 7, 'month', Date.parse('2026-01-07T16:00:00Z'));
+  expect(report.all.events).toBe(3);
+  expect(report.all.input).toBe(3600);
+  expect(report.users.size).toBe(2);
+  expect(report.all.users.size).toBe(1);
+  expect(report.all.estimated).toBe(105000n);
+  expect(report.all.other.get('EUR')).toBe(1500000n);
+  expect(report.all.missingCost).toBe(1);
+  expect(report.series.get('2026-01')?.events).toBe(3);
+  expect(report.tools.get('claude-code')?.events).toBe(3);
+  expect(report.models.get('anthropic · model-a')?.events).toBe(3);
 });

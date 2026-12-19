@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .model import EVENT_SCHEMA, InvalidEvent, canonical, validate
-from .vault_report import VaultClient, VaultError, WriteLimited, decode, derive, encode
+from .vault_report import VaultClient, VaultError, WriteLimited, decode, derive, encode, usage_summary
 
 ORIGIN = 'https://surstor-dashboard-surstor.testing.lt'
 HOSTS = ('claude-code', 'codex', 'cursor', 'claude-desktop', 'custom')
@@ -58,16 +58,24 @@ class Agent:
             raise VaultError('Invalid workspace identifier.')
         self.public = decode(public, 32)
         self.client = VaultClient(url)
+        self.analytics = None
         self.client.bound = {'Authorization': 'Bearer ' + self.token}
 
     def check(self):
         data = self.client.request('mcp', {'jsonrpc':'2.0', 'id':1, 'method':'tools/list', 'params':{}})
         if [t['name'] for t in data['result']['tools']] != ['surstor_store']:
             raise VaultError('Expected a usage-only key.')
-        return 'Connected. Upload only. No test data saved.'
+        self.analytics = data['result'].get('_meta', {}).get('surstor.net/usageSummary') is True
+        notice = ' Administrators can see usage metrics.' if self.analytics else ''
+        return 'Connected. Upload only. No test data saved.' + notice
 
     def report(self, event):
-        result = self.client.tool('surstor_store', seal(event, self.token, self.vault, self.public))
+        if self.analytics is None:
+            self.check()
+        args = seal(event, self.token, self.vault, self.public)
+        if self.analytics:
+            args['usageSummary'] = usage_summary(event)
+        result = self.client.tool('surstor_store', args)
         if result.get('accepted') is not True:
             raise VaultError('Upload not confirmed.')
         return 'Already reported.' if result['duplicate'] else 'Usage recorded.'

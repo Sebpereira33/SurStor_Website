@@ -64,7 +64,7 @@ final class SimpleUsage {
         if (!ok) throw new Invalid(message);
     }
 
-    private static boolean identifier(Object value) {
+    static boolean identifier(Object value) {
         return value instanceof String s && s.matches(IDENT) && !SENSITIVE.matcher(s).find();
     }
 

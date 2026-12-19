@@ -17,7 +17,7 @@ export interface SurStorApi {
   retrieve(id: string): Promise<Artifact>;
   sessions(): Promise<Session[]>;
   search(query: string, sessionId?: string): Promise<SearchHit[]>;
-  store(input: StoreInput): Promise<StoredArtifact>;
+  store(input: StoreInput, usageSummary?: Record<string, unknown>): Promise<StoredArtifact>;
   verify(id: string): Promise<Verification>;
   diff(idA: string, idB: string): Promise<DiffResult>;
   exportSession(sessionId: string): Promise<ExportBundle>;
@@ -450,7 +450,7 @@ export function createSurStorApi(options: {
         snippet: string(hit.snippet), sessionId: string(hit.sessionId), timestamp: integer(hit.timestamp),
       };
     })),
-    store: input => tool('surstor_store', { ...input }, value => ({
+    store: (input, usageSummary) => tool('surstor_store', { ...input, ...(usageSummary ? { usageSummary } : {}) }, value => ({
       id: string(value.id), shortId: string(value.shortId), cell1Id: string(value.cell1Id),
     }), true),
     verify: id => tool('surstor_verify', { id, deep: true }, value => {

@@ -4,6 +4,20 @@ Create a new workspace on the dashboard and save the recovery code privately.
 Use your verified email or existing Vault username for sign-in. The reporter's
 `--username` accepts either. Old Supabase credentials and tokens remain retired.
 
+## What administrators can see
+
+When account usage reporting is enabled, SurStor administrators can see
+your account name, registration date and activity by UTC date, provider,
+model and tool, including input, output and cache counts, reporting status
+and costs. Simple mode builds this summary on Softa. The updated browser,
+agent and Python reporter send it separately from the encrypted record.
+An event UUID is used to avoid duplicates and stored as a per-account hash.
+
+The summary excludes session and project IDs, prompts, responses, paths,
+passwords and keys. Keep sensitive information out of model and tool names.
+Full records remain encrypted in your Vault. Reports already stored in the
+Vault are not read for administrator analytics.
+
 ## Simple mode (no installation)
 
 1. In **Connect & import**, select **Simple** and generate a named API key.
@@ -138,7 +152,7 @@ Only its public part goes into the copied key. The connector uses a fresh epheme
 X25519 key per report, HKDF-SHA256 and AES-256-GCM. The server checks the upload
 credential and frame, then stores encrypted records in the account's existing Etch
 store. The dashboard validates the decrypted event before adding it to totals.
-The server sees timing, sizes and opaque retry identifiers. A key holder can
+The server sees timing, sizes, opaque retry identifiers and any enabled usage summaries. A key holder can
 submit inaccurate reports or consume storage, but cannot list records, decrypt
 previous uploads or manage the account. Identical resends with the same key
 use the same retry identifier. Different keys can consume extra storage for

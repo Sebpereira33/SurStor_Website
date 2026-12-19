@@ -5,6 +5,8 @@ export interface AuthSession {
   csrfToken: string | null;
   registrationMode: 'open' | 'email';
   email?: string | null;
+  usageAdmin?: boolean;
+  usageAnalytics?: boolean;
   encryption: { enabled: true; mode: 'end-to-end'; searchEnabled: false };
   sessionExpiresAt: number | null;
   keyEnvelope: KeyEnvelope | null;
@@ -86,6 +88,8 @@ export function createAuthClient(base = '/vault/', fetchRequest: typeof fetch = 
     } finally { clearTimeout(timeout); }
   }
   return {
+    adminAccounts: () => request<{ accounts: { id: string; username: string; createdAt: number }[]; writeWarning: boolean }>('admin/accounts', 'POST', {}),
+    adminUsage: <T>(accountId: string) => request<{ rows: T[]; conflicts: number }>('admin/usage', 'POST', { accountId }),
     session: async () => session(await request('session', 'GET', undefined, false)),
     challenge: async (username: string): Promise<Challenge> => parseChallenge(await request('challenge', 'POST', { username }, false)),
     login: async (username: string, authProof: string) => session(await request('login', 'POST', { username, authProof }, false)),

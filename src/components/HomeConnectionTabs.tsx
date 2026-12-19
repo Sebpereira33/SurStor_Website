@@ -89,6 +89,7 @@ export default function HomeConnectionTabs() {
         <h3>{selected.title}</h3>
         <span className="dh-status">{selected.automatic && <Check size={14} aria-hidden="true" />}{selected.status}</span>
         <p>{selected.description}</p>
+        <p>When usage reporting is enabled, administrators can see your account, activity dates, tools, models, token counts and costs.</p>
         <Link className="dh-text-link" to="/dashboard/personal">{selected.action}<ArrowUpRight size={17} /></Link>
         {selected.id === 'file' && <a className="dh-contract-link" href="/downloads/event-contract.md">Read the full event contract <ArrowUpRight size={15} /></a>}
       </div>

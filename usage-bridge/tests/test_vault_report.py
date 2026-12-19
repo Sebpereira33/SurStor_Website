@@ -19,6 +19,20 @@ class VaultReporterTests(unittest.TestCase):
         client.keys = (vault_id, derive(root, vault_id, 'surstor/e2e/content/v1'), derive(root, vault_id, 'surstor/e2e/session/v1'))
         return client
 
+    def test_usage_summary_is_separate_and_limited_to_enabled_hosts(self):
+        event = sample(session_id=str(uuid.uuid4()), project_id=str(uuid.uuid4()),
+                       cost=dict(currency='USD', kind='estimated', amount='0.42', pricing_version='internal-1'))
+        client = self.client()
+        self.assertNotIn('usageSummary', client.submission(event))
+        client.analytics = True
+        args = client.submission(event)
+        row = args.pop('usageSummary')
+        self.assertEqual(row['cost'], dict(currency='USD', kind='estimated', amount='0.420000'))
+        self.assertEqual(row['input_tokens'], event['input_tokens'])
+        self.assertTrue(row['occurred_at'].endswith('T00:00:00Z'))
+        self.assertFalse({'session_id', 'project_id', 'usage_source'} & row.keys())
+        self.assertNotIn(event['model'], json.dumps(args))
+
     def test_encryption_round_trip(self):
         client = self.client(); event = sample(); wire = client.encrypt(event)
         self.assertNotIn('private-model-71', json.dumps(wire)); self.assertNotIn('input_tokens', json.dumps(wire))

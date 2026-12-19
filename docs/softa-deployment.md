@@ -54,6 +54,47 @@ registration. Pending challenges and grants are memory-only and expire on
 restart. Sending is limited to one per minute and four per hour per address,
 and 40 per hour across the service.
 
+## Account usage
+
+The **Admin** tab runs in the dashboard on Softa. Collection and access are
+off by default. Use an existing trusted account. A username, email, signup
+order, API key or browser setting cannot grant administrator access.
+
+1. Deploy the updated gateway and dashboard together. Sign in to the intended
+   administrator account. Open **Your account → Security** and copy **Account ID**.
+2. Inform existing users before enabling collection, including anyone with a
+   running Simple integration. Upgrade local connectors and the file reporter
+   to 0.3.0 or later. Older encrypted clients still work but omit summaries.
+3. In **Workloads → web → Environment variables**, set
+   `SURSTOR_ADMIN_ACCOUNT_ID` to that single account UUID. Restart the web
+   workload. A missing or unknown ID disables both collection and access.
+4. Sign in again, select **Admin** and verify a new report from a second account.
+   Check that the second account has no Admin tab. Replacing the ID and
+   restarting transfers access. Clearing it and restarting stops new collection
+   and reads. Existing summary files remain on the volume.
+
+Only the configured browser session can request the directory and individual
+usage summaries. Each request requires the bound account and CSRF headers.
+No extra service, SQL database, public analytics endpoint or Vault keys are needed.
+The directory includes existing accounts and their registration dates. Counts
+begin with successful new writes. Imported reports use the event's UTC date,
+even for an older date. No historical ciphertext is scanned or decrypted.
+
+The server writes a separate authenticated, encrypted `usage-<account-id>.enc`
+file under the account directory on the same volume. Back it up with the
+registry and tenant stores. Keep the master key separate. Retain or remove
+the associated file with its account under the deployment's retention policy.
+Each file holds up to 2,000 summaries. Event IDs are hashed per account for
+deduplication. Conflicting summaries under the same ID are excluded. A failed
+summary write logs an error and flags the admin view until restart. It never
+asks clients to repeat an already durable Vault write. A crash between writes
+can leave a summary missing. These reports are for operations, not billing.
+
+Activity counts accounts that reported usage. Tools are identified by reports,
+not by scanning devices. The admin browser estimates missing costs using
+the same catalog as the user view. Unpriced activity and currencies other
+than USD are shown separately. Cache counts are included in input tokens.
+
 ## Storage and boundaries
 
 Nginx serves the public site and encrypted client on port 8080. Only Vault

@@ -40,6 +40,9 @@ final class AccountGateway implements AutoCloseable {
     private final RateLimit identities = new RateLimit(12, 300_000, 2048);
     private final RateLimit registrations = new RateLimit(10, 3_600_000, 1);
     private final EmailVerification email;
+    private final String adminId;
+    private final RateLimit adminReads = new RateLimit(500, 60_000, 1);
+    private volatile boolean usageWriteFailed;
     private final RateLimit emailCooldown = new RateLimit(1, 60_000, 1024);
     private final RateLimit emailInbox = new RateLimit(4, 3_600_000, 1024);
     private final RateLimit emailQuota = new RateLimit(40, 3_600_000, 1);
@@ -52,12 +55,21 @@ final class AccountGateway implements AutoCloseable {
 
     AccountGateway(AccountStore accounts, TenantManager tenants, String bind, int port,
             String publicOrigin, String basePath) throws IOException {
-        this(accounts, tenants, bind, port, publicOrigin, basePath, EmailVerification.configured());
+        this(accounts, tenants, bind, port, publicOrigin, basePath, EmailVerification.configured(), System.getenv("SURSTOR_ADMIN_ACCOUNT_ID"));
     }
 
     AccountGateway(AccountStore accounts, TenantManager tenants, String bind, int port,
             String publicOrigin, String basePath, EmailVerification verification) throws IOException {
+        this(accounts, tenants, bind, port, publicOrigin, basePath, verification, null);
+    }
+
+    AccountGateway(AccountStore accounts, TenantManager tenants, String bind, int port,
+            String publicOrigin, String basePath, EmailVerification verification, String configuredAdmin) throws IOException {
         this.email = verification;
+        adminId = configuredAdmin != null && accounts.registeredUsers().stream().anyMatch(u -> u.id().equals(configuredAdmin))
+            ? configuredAdmin : null;
+        if (adminId == null && configuredAdmin != null && !configuredAdmin.isBlank())
+            System.err.println("Admin analytics disabled: check SURSTOR_ADMIN_ACCOUNT_ID.");
         if (!Set.of("127.0.0.1", "::1").contains(bind))
             throw new IllegalArgumentException("Account gateway must bind a literal loopback address");
         URI uri = URI.create(publicOrigin);
@@ -131,6 +143,20 @@ final class AccountGateway implements AutoCloseable {
         }
         if (!method.equals("POST")) throw problem(404, "NOT_FOUND", "Route not found.");
         switch (route) {
+            case "/admin/accounts", "/admin/usage" -> {
+                requireBound(x, auth, true);
+                if (!isAdmin(auth)) throw problem(403, "ADMIN_REQUIRED", "Administrator access required.");
+                rate(adminReads, "admin");
+                if (route.equals("/admin/accounts")) {
+                    exact(body);
+                    reply(x, 200, Map.of("accounts", accounts.registeredUsers().stream().map(u ->
+                        Map.of("id", u.id(), "username", u.username(), "createdAt", u.createdAt())).toList(),
+                        "writeWarning", usageWriteFailed));
+                } else {
+                    exact(body, "accountId");
+                    reply(x, 200, accounts.usageReport(string(body, "accountId")));
+                }
+            }
             case "/email/request", "/email/verify" -> verifyEmail(x, route, body, auth);
             case "/challenge" -> {
                 exact(body, "username"); rate(authentication, "global");
@@ -282,7 +308,13 @@ final class AccountGateway implements AutoCloseable {
                     "serverInfo", Map.of("name", simple ? "surstor-usage" : "surstor-encrypted-vault", "version", "1.0.0")));
             }
             case "ping" -> { exact(params); rpc(x, id, Map.of()); }
-            case "tools/list" -> { exact(params); rpc(x, id, Map.of("tools", simple ? SimpleUsage.tools() : toolDefinitions(auth.uploadOnly()))); }
+            case "tools/list" -> {
+                exact(params);
+                var discovery = new LinkedHashMap<String,Object>();
+                discovery.put("tools", simple ? SimpleUsage.tools() : toolDefinitions(auth.uploadOnly()));
+                if (!simple && adminId != null) discovery.put("_meta", Map.of("surstor.net/usageSummary", true));
+                rpc(x, id, discovery);
+            }
             case "tools/call" -> {
                 only(params, "name", "arguments");
                 String requested = string(params, "name");
@@ -299,6 +331,14 @@ final class AccountGateway implements AutoCloseable {
                     throw problem(403, "UPLOAD_ONLY", "This key can only submit encrypted usage.");
                 if (!TOOLS.contains(name)) throw problem(422, "TOOL_DENIED", "This operation is unavailable in encrypted vaults.");
                 if (name.equals("surstor_store")) rate(writes, auth.user().id());
+                // Only a successful new store contributes. Strip the projection before validating
+                // or forwarding the encrypted artifact. Client-supplied figures are self-reported.
+                UsageSummary projection = null;
+                if (!simple && name.equals("surstor_store") && submitted.containsKey("usageSummary")) {
+                    submitted = new HashMap<>(submitted);
+                    var summary = object(submitted.remove("usageSummary"));
+                    if (adminId != null) projection = UsageSummary.from(summary, false);
+                }
                 final Map<String,Object> args;
                 try {
                     args = simple ? SimpleUsage.seal(submitted, bearer.substring(7),
@@ -307,6 +347,7 @@ final class AccountGateway implements AutoCloseable {
                     rpc(x, id, Map.of("content", List.of(Map.of("type","text","text",e.getMessage())), "isError",true));
                     return;
                 }
+                final UsageSummary summary = simple && adminId != null ? UsageSummary.from(submitted, true) : projection;
                 validateArguments(name, args, auth.user(), auth.uploadOnly() ? bearer.substring(7) : null);
                 boolean exporting = name.equals("surstor_export");
                 if (exporting && !exports.tryAcquire()) throw problem(503, "BUSY", "Another export is running. Try again shortly.");
@@ -344,7 +385,17 @@ final class AccountGateway implements AutoCloseable {
                     }
                     // A successful save response is a durability boundary, not
                     // merely a request to the background persistence sweep.
-                    if (name.equals("surstor_store")) engine.flush();
+                    if (name.equals("surstor_store")) {
+                        engine.flush();
+                        if (summary != null) {
+                            try { accounts.recordUsage(valid.user(), summary); }
+                            catch (IOException | RuntimeException failure) {
+                                // The Vault write is durable. Never tell a client to replay it on an analytics error.
+                                usageWriteFailed = true;
+                                System.err.println("Usage summary unavailable after save. Check the analytics volume.");
+                            }
+                        }
+                    }
                     if (valid.uploadOnly()) return Map.of("accepted", true, "duplicate", false);
                     return JSON.jvm(JSON.toString(value));
                 });
@@ -432,11 +483,17 @@ final class AccountGateway implements AutoCloseable {
         }).toList();
     }
 
+    private boolean isAdmin(AccountStore.Authenticated auth) {
+        return adminId != null && auth != null && !auth.apiToken() && adminId.equals(auth.user().id());
+    }
+
     private Map<String, Object> sessionBody(AccountStore.Authenticated auth) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("user", auth == null ? null : userBody(auth.user()));
         result.put("csrfToken", auth == null ? null : auth.csrfToken());
         result.put("sessionExpiresAt", auth == null ? null : auth.expiresAt());
+        result.put("usageAnalytics", adminId != null);
+        result.put("usageAdmin", isAdmin(auth));
         result.put("registrationMode", email == null ? "open" : "email");
         if (auth != null) result.put("email", accounts.email(auth.user()));
         result.put("encryption", Map.of("enabled", true, "mode", "end-to-end", "searchEnabled", false));

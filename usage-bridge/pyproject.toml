@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "surstor-vault-report"
-version = "0.2.0"
+version = "0.3.0"
 requires-python = ">=3.11"
 description = "Encrypt and submit measured usage to a SurStor Vault dashboard"
 dependencies = ["keyring>=25,<27", "cryptography>=44,<47"]

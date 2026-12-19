@@ -32,7 +32,11 @@ class AccountGatewayTest {
     }
     private final class Fixture implements AutoCloseable {
         final AccountStore accounts;
-        final AccountGateway gateway;
+        AccountGateway gateway;
+        void enableAdmin(String id) throws Exception {
+            gateway.close();
+            gateway = new AccountGateway(accounts, null, "127.0.0.1", 0, ORIGIN, "/vault", null, id);
+        }
         Fixture() throws Exception { this(null); }
         Fixture(EmailVerification mail) throws Exception {
             Path key = dir.resolve("master.key"); Files.write(key, AccountCrypto.random(32));
@@ -158,6 +162,58 @@ class AccountGatewayTest {
                 Map.of("email", "test@example.com", "purpose", "signup"), Map.of()).status);
             assertEquals(422, f.request("POST", "/vault/api/auth/register", Map.of("username", "test@example.com",
                 "authProof", binary(32), "recoveryAuthProof", binary(32), "keyEnvelope", envelope()), Map.of()).status);
+        }
+    }
+
+    @Test void analyticsAreBoundToTheConfiguredAccountAndExcludePrivateFields() throws Exception {
+        String owner;
+        try (Fixture f = new Fixture()) {
+            Client admin = f.register("operator"), user = f.register("member");
+            owner = user.id;
+            String base = "/vault/api/auth/admin/";
+            assertEquals(403, f.request("POST", base + "accounts", Map.of(), admin.headers()).status);
+            f.enableAdmin(admin.id);
+            assertEquals(true, f.request("GET", "/vault/api/auth/session", null, admin.headers()).json().get("usageAdmin"));
+            assertEquals(false, f.request("GET", "/vault/api/auth/session", null, user.headers()).json().get("usageAdmin"));
+            assertEquals(401, f.request("POST", base + "accounts", Map.of(), Map.of()).status);
+            assertEquals(401, f.request("POST", base + "accounts", Map.of(), Map.of("Authorization","Bearer test")).status);
+            assertEquals(403, f.request("POST", base + "accounts", Map.of(), user.headers()).status);
+            assertEquals(403, f.request("POST", base + "usage", Map.of("accountId", owner), user.headers()).status);
+            var forged = new LinkedHashMap<>(user.headers()); forged.put("X-SurStor-Account", admin.id);
+            assertEquals(409, f.request("POST", base + "accounts", Map.of(), forged).status);
+            var noCsrf = new LinkedHashMap<>(admin.headers()); noCsrf.remove("X-CSRF-Token");
+            assertEquals(403, f.request("POST", base + "accounts", Map.of(), noCsrf).status);
+            Response directory = f.request("POST", base + "accounts", Map.of(), admin.headers());
+            assertEquals(200, directory.status);
+            assertEquals(2, ((List<?>)directory.json().get("accounts")).size());
+            assertFalse(directory.body.contains("keyEnvelope"));
+            assertFalse(directory.body.contains("authProof"));
+            var details = new LinkedHashMap<String,Object>(Map.of("event_id", UUID.randomUUID().toString(),
+                "occurred_at", "2026-01-02T01:15:00+03:00", "provider", "sample", "model", "example-model",
+                "integration", "claude-code", "input_tokens", 150L, "output_tokens", 30L,
+                "project_id", UUID.randomUUID().toString(), "session_id", UUID.randomUUID().toString()));
+            assertThrows(IllegalArgumentException.class, () -> UsageSummary.from(details, false));
+            var projection = UsageSummary.from(details, true);
+            var member = f.accounts.authenticate(user.cookie.split("=",2)[1]).user();
+            var operator = f.accounts.authenticate(admin.cookie.split("=",2)[1]).user();
+            f.accounts.recordUsage(member, projection);
+            f.accounts.recordUsage(member, projection);
+            f.accounts.recordUsage(operator, projection);
+            Response report = f.request("POST", base + "usage", Map.of("accountId", owner), admin.headers());
+            assertEquals(200, report.status, report.body);
+            assertEquals(1, ((List<?>)report.json().get("rows")).size());
+            assertTrue(report.body.contains("2026-01-01T00:00:00Z"));
+            for (String field : List.of("event_id", "project_id", "session_id"))
+                assertFalse(report.body.contains((String)details.get(field)));
+            details.put("input_tokens", 172L);
+            f.accounts.recordUsage(operator, UsageSummary.from(details, true));
+            assertEquals(1, f.accounts.usageReport(admin.id).get("conflicts"));
+            assertEquals(List.of(), f.accounts.usageReport(admin.id).get("rows"));
+            byte[] raw = Files.readAllBytes(dir.resolve("data/usage-" + owner + ".enc"));
+            assertFalse(new String(raw, StandardCharsets.ISO_8859_1).contains("example-model"));
+        }
+        try (AccountStore reopened = new AccountStore(dir.resolve("data"), dir.resolve("master.key"))) {
+            assertEquals(1, ((List<?>)reopened.usageReport(owner).get("rows")).size());
         }
     }
 

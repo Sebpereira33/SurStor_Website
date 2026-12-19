@@ -5,6 +5,10 @@ Personal usage lives at `/vault/` on Softa. The legacy personal dashboard and
 sign-in links lead to the encrypted workspace. `/sign-up` starts registration.
 The website also serves `/local-memory` and `/enterprise`.
 
+The [optional admin view](docs/softa-deployment.md#account-usage) shows registered
+and active accounts, new usage summaries, tool and model totals, and costs.
+It is disabled until a Softa operator designates an existing account.
+
 The dashboard starts with new accounts and an empty Etch volume. It does not
 import internal test data. [Email registration](docs/softa-deployment.md#verified-email) uses a one-time
 code at signup, then an email and password for sign-in. Existing usernames
