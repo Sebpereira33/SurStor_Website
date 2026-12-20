@@ -1,3 +1,4 @@
+import SurStorXLink from '../components/SurStorXLink'
 import { useState, type FormEvent } from 'react'
 import Reveal from '@/components/Reveal'
 import { useLanguage } from '@/i18n'
@@ -117,6 +118,7 @@ export function Footer() {
                     </a>
                   </li>
                 ))}
+                {c.h === 'footerCompany' && <li className="text-sm" style={{ color: 'var(--text-2)' }}><SurStorXLink /></li>}
               </ul>
             </div>
           ))}

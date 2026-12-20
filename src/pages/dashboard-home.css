@@ -118,3 +118,7 @@
 @media(prefers-reduced-motion:reduce) {
   .dh-tally button {display:none}
 }
+@media (max-width: 440px) {
+  .dh-footer nav { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; }
+  .dh-footer nav a { min-height: 36px; }
+}

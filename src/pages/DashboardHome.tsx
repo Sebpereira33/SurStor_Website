@@ -1,3 +1,4 @@
+import SurStorXLink from '../components/SurStorXLink'
 import { useEffect } from 'react'
 import { Link } from 'react-router'
 import { ArrowDown, ArrowRight, ArrowUpRight, Github, LogIn, Plus, ShieldCheck } from 'lucide-react'
@@ -35,6 +36,6 @@ export default function DashboardHome() {
         ['Can I use it with a local model?', 'Yes, if your local runtime or integration can report usage in the supported event format. SurStor does not infer token counts or electricity costs from running a model.'],
       ].map(([question, answer]) => <details key={question}><summary>{question}<Plus size={18} aria-hidden="true" /></summary><p>{answer}</p></details>)}</div></section>
       <section className="dh-final"><div className="dh-wrap"><h2>Know your usage.<br /><span>Choose your next move.</span></h2><div><Link className="dh-button dh-button-light" to="/dashboard/personal">Open dashboard <ArrowUpRight size={19} /></Link><Link className="dh-text-link" to="/dashboard">Explore with sample data <ArrowRight size={17} /></Link></div></div></section>
-    </main><footer className="dh-footer dh-wrap"><Link to="/" className="dh-brand"><img src="/surstor-logo-transparent.png" width="32" height="32" alt="" />SurStor</Link><p>Your AI usage, in perspective.</p><nav aria-label="Footer navigation"><a href="https://github.com/Sebpereira33/SurStor_Website" target="_blank" rel="noopener noreferrer"><Github size={16} /> GitHub <span className="dh-sr-only">(opens in a new tab)</span></a><a href="mailto:contact@surstor.net">Contact</a><Link to="/local-memory">Local memory <ArrowUpRight size={14} /></Link></nav></footer>
+    </main><footer className="dh-footer dh-wrap"><Link to="/" className="dh-brand"><img src="/surstor-logo-transparent.png" width="32" height="32" alt="" />SurStor</Link><p>Your AI usage, in perspective.</p><nav aria-label="Footer navigation"><a href="https://github.com/Sebpereira33/SurStor_Website" target="_blank" rel="noopener noreferrer"><Github size={16} /> GitHub <span className="dh-sr-only">(opens in a new tab)</span></a><SurStorXLink /><a href="mailto:contact@surstor.net">Contact</a><Link to="/local-memory">Local memory <ArrowUpRight size={14} /></Link></nav></footer>
   </div>
 }
