@@ -49,12 +49,13 @@ def main():
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    # Dashboard signups use an email as their identifier. Standalone Vault keeps its username flow.
+    os.environ['SURSTOR_REGISTRATION_MODE'] = 'email'
     try:
         children.append(subprocess.Popen(['java', '-jar', '/opt/surstor/surstor-node.jar', 'accounts',
             '--bind', '127.0.0.1', '--port', '8090', '--data-dir', str(data),
             '--master-key-file', str(key_file), '--public-origin', origin, '--base-path', '/vault',
             '--max-open-vaults', '4', '--max-accounts', '100'], cwd='/opt/surstor'))
-        os.environ.pop('RESEND_API_KEY', None)
         children.append(subprocess.Popen(['nginx', '-g', 'daemon off;']))
         while not stopping and all(child.poll() is None for child in children):
             # Refresh independently of login, traffic and the health of upstream feeds.

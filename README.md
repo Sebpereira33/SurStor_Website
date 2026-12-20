@@ -10,10 +10,9 @@ and active accounts, new usage summaries, tool and model totals, and costs.
 It is disabled until a Softa operator designates an existing account.
 
 The dashboard starts with new accounts and an empty Etch volume. It does not
-import internal test data. [Email registration](docs/softa-deployment.md#verified-email) uses a one-time
-code at signup, then an email and password for sign-in. Existing usernames
-still work. Save the separate recovery code offline. Without a configured
-sender, new accounts use usernames. Use [upload-only agent keys, MCP, browser imports or the Python reporter](usage-bridge/encrypted-usage.md)
+import internal test data. [Dashboard registration](docs/softa-deployment.md#email-sign-in)
+uses email and password without email confirmation. Existing usernames still work.
+Keep the recovery code offline. Email alone cannot reset a password. Use [upload-only agent keys, MCP, browser imports or the Python reporter](usage-bridge/encrypted-usage.md)
 for measured usage. The former Supabase and OAuth sign-in flows, hosted upload
 tokens, REST ingestion endpoints and SQL dependencies have been removed.
 

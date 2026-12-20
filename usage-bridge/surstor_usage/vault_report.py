@@ -249,7 +249,7 @@ def read_events(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--url', required=True)
-    parser.add_argument('--username', required=True, help='Verified email or Vault username')
+    parser.add_argument('--username', required=True, help='Sign-in email or Vault username')
     parser.add_argument('--file')
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()

@@ -39,15 +39,10 @@ final class AccountGateway implements AutoCloseable {
     private final RateLimit authentication = new RateLimit(30, 60_000, 2048);
     private final RateLimit identities = new RateLimit(12, 300_000, 2048);
     private final RateLimit registrations = new RateLimit(10, 3_600_000, 1);
-    private final EmailVerification email;
+    private final boolean emailRegistration;
     private final String adminId;
     private final RateLimit adminReads = new RateLimit(500, 60_000, 1);
     private volatile boolean usageWriteFailed;
-    private final RateLimit emailCooldown = new RateLimit(1, 60_000, 1024);
-    private final RateLimit emailInbox = new RateLimit(4, 3_600_000, 1024);
-    private final RateLimit emailQuota = new RateLimit(40, 3_600_000, 1);
-    private final RateLimit emailChecks = new RateLimit(60, 60_000, 1);
-    private final Semaphore sending = new Semaphore(2);
     private final RateLimit writes = new RateLimit(60, 60_000, 1024);
     private final String origin, authority, base;
     private final boolean secure;
@@ -55,17 +50,13 @@ final class AccountGateway implements AutoCloseable {
 
     AccountGateway(AccountStore accounts, TenantManager tenants, String bind, int port,
             String publicOrigin, String basePath) throws IOException {
-        this(accounts, tenants, bind, port, publicOrigin, basePath, EmailVerification.configured(), System.getenv("SURSTOR_ADMIN_ACCOUNT_ID"));
+        this(accounts, tenants, bind, port, publicOrigin, basePath,
+            "email".equals(System.getenv("SURSTOR_REGISTRATION_MODE")), System.getenv("SURSTOR_ADMIN_ACCOUNT_ID"));
     }
 
     AccountGateway(AccountStore accounts, TenantManager tenants, String bind, int port,
-            String publicOrigin, String basePath, EmailVerification verification) throws IOException {
-        this(accounts, tenants, bind, port, publicOrigin, basePath, verification, null);
-    }
-
-    AccountGateway(AccountStore accounts, TenantManager tenants, String bind, int port,
-            String publicOrigin, String basePath, EmailVerification verification, String configuredAdmin) throws IOException {
-        this.email = verification;
+            String publicOrigin, String basePath, boolean emailRegistration, String configuredAdmin) throws IOException {
+        this.emailRegistration = emailRegistration;
         adminId = configuredAdmin != null && accounts.registeredUsers().stream().anyMatch(u -> u.id().equals(configuredAdmin))
             ? configuredAdmin : null;
         if (adminId == null && configuredAdmin != null && !configuredAdmin.isBlank())
@@ -157,7 +148,18 @@ final class AccountGateway implements AutoCloseable {
                     reply(x, 200, accounts.usageReport(string(body, "accountId")));
                 }
             }
-            case "/email/request", "/email/verify" -> verifyEmail(x, route, body, auth);
+            case "/email/link" -> {
+                if (!emailRegistration) throw problem(404, "NOT_FOUND", "Route not found.");
+                requireBound(x, auth, true);
+                exact(body, "email", "currentAuthProof");
+                String address = AccountStore.normalizeEmail(string(body, "email"));
+                rate(identities, auth.user().id());
+                if (!derivations.tryAcquire()) throw problem(429, "BUSY", "Try again later.");
+                try { accounts.linkEmail(auth, address, string(body, "currentAuthProof")); }
+                catch (SecurityException e) { throw problem(403, "PASSWORD_REQUIRED", "Check your current password."); }
+                finally { derivations.release(); }
+                reply(x, 200, Map.of("email", address));
+            }
             case "/challenge" -> {
                 exact(body, "username"); rate(authentication, "global");
                 reply(x, 200, JSON.jvm(accounts.challenge(string(body, "username"))));
@@ -171,15 +173,9 @@ final class AccountGateway implements AutoCloseable {
                 try {
                     switch (route) {
                         case "/register" -> {
-                            if (email != null) {
-                                exact(body, "username", "authProof", "recoveryAuthProof", "keyEnvelope", "emailTicket");
-                                String address = EmailVerification.normalize(username);
-                                if (!email.consume(address, string(body, "emailTicket")))
-                                    throw problem(410, "VERIFICATION_EXPIRED", "Verify your email again.");
-                            } else {
-                                exact(body, "username", "authProof", "recoveryAuthProof", "keyEnvelope");
-                                if (username.contains("@")) throw new IllegalArgumentException();
-                            }
+                            exact(body, "username", "authProof", "recoveryAuthProof", "keyEnvelope");
+                            if (emailRegistration) AccountStore.normalizeEmail(username);
+                            else if (username.contains("@")) throw new IllegalArgumentException();
                             AccountStore.Session session = accounts.register(username, string(body, "authProof"),
                                 string(body, "recoveryAuthProof"), json(body.get("keyEnvelope")));
                             setCookie(x, session.token()); reply(x, 201, sessionBody(accounts.authenticate(session.token())));
@@ -228,46 +224,6 @@ final class AccountGateway implements AutoCloseable {
                 reply(x, 201, Map.of("token", issued.secret(), "info", tokenBody(issued.info())));
             }
             default -> throw problem(404, "NOT_FOUND", "Route not found.");
-        }
-    }
-
-    private void verifyEmail(HttpExchange x, String route, Map<String, Object> body,
-            AccountStore.Authenticated auth) throws Exception {
-        if (email == null) throw problem(503, "EMAIL_DISABLED", "Email verification is unavailable.");
-        boolean link = switch (string(body, "purpose")) {
-            case "signup" -> false;
-            case "link" -> true;
-            default -> throw new IllegalArgumentException();
-        };
-        if (link) requireBound(x, auth, true);
-        String address = EmailVerification.normalize(string(body, "email"));
-        String binding = link ? "link:" + auth.user().id() + ":" + auth.sessionId() : "signup";
-        if (route.equals("/email/request")) {
-            exact(body, "email", "purpose");
-            String inbox = AccountCrypto.hashToken(address);
-            rate(emailCooldown, inbox); rate(emailInbox, inbox); rate(emailQuota, "global");
-            if (!sending.tryAcquire()) throw problem(429, "BUSY", "Try again later.");
-            String challenge;
-            try { challenge = email.issue(address, binding); }
-            catch (IOException e) { throw problem(503, "EMAIL_FAILED", "Could not send a verification code."); }
-            finally { sending.release(); }
-            reply(x, 200, Map.of("challenge", challenge));
-            return;
-        }
-        if (link) exact(body, "email", "purpose", "challenge", "code", "currentAuthProof");
-        else exact(body, "email", "purpose", "challenge", "code");
-        rate(emailChecks, "global");
-        if (!email.verify(address, binding, string(body, "challenge"), string(body, "code")))
-            throw problem(400, "INVALID_CODE", "Incorrect or expired verification code.");
-        if (link) {
-            rate(identities, auth.user().id());
-            if (!derivations.tryAcquire()) throw problem(429, "BUSY", "Try again later.");
-            try { accounts.linkEmail(auth, address, string(body, "currentAuthProof")); }
-            catch (SecurityException e) { throw problem(403, "PASSWORD_REQUIRED", "Check your current password."); }
-            finally { derivations.release(); }
-            reply(x, 200, Map.of("email", address));
-        } else {
-            reply(x, 200, Map.of("emailTicket", email.grant(address)));
         }
     }
 
@@ -494,7 +450,7 @@ final class AccountGateway implements AutoCloseable {
         result.put("sessionExpiresAt", auth == null ? null : auth.expiresAt());
         result.put("usageAnalytics", adminId != null);
         result.put("usageAdmin", isAdmin(auth));
-        result.put("registrationMode", email == null ? "open" : "email");
+        result.put("registrationMode", emailRegistration ? "email" : "open");
         if (auth != null) result.put("email", accounts.email(auth.user()));
         result.put("encryption", Map.of("enabled", true, "mode", "end-to-end", "searchEnabled", false));
         result.put("keyEnvelope", auth == null ? null : JSON.jvm(accounts.envelope(auth.user())));

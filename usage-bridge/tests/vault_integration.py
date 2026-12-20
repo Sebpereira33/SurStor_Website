@@ -28,7 +28,7 @@ def register(username, password):
 
 def main():
     seed = os.environ.get('SYNTHETIC_ID') or uuid.uuid4().hex
-    username = 'python-' + seed[:12]; password = 'synthetic-' + seed
+    username = 'python-' + seed[:12] + '@example.com'; password = 'synthetic-' + seed
     register(username, password)
     client = VaultClient(URL); client.login(username, password)
     event = validate({'version': 1, 'event_id': str(uuid.uuid4()), 'occurred_at': '2026-01-01T00:00:00Z', 'provider': 'test',
@@ -106,7 +106,7 @@ def main():
     assert reopened.tool('surstor_list', {})['total'] == 3
     print('PASS: remote MCP, scoped credentials, validation, encryption and idempotent retries.')
     reopened.close()
-    other_username = 'other-' + uuid.uuid4().hex[:12]
+    other_username = 'other-' + uuid.uuid4().hex[:12] + '@example.com'
     register(other_username, password)
     other = VaultClient(URL); other.login(other_username, password)
     assert other.tool('surstor_list', {'limit': 100, 'offset': 0})['total'] == 0

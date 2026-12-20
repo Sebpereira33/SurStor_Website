@@ -5,7 +5,7 @@ import { mkdir } from 'node:fs/promises';
 test('real encrypted account imports, compares, verifies, locks and isolates usage', async ({ page, browser }) => {
   test.setTimeout(420000);
   await mkdir('/tmp/review', { recursive: true });
-  const username = `test-${randomUUID().slice(0, 12)}`;
+  const username = `test-${randomUUID().slice(0, 12)}@example.com`;
   const password = `synthetic-${randomUUID()}`;
   const wire: string[] = [];
   page.on('request', request => { if (request.url().endsWith('/vault/mcp') && request.postData()?.includes('surstor_store')) wire.push(request.postData()!); });
@@ -26,10 +26,10 @@ test('real encrypted account imports, compares, verifies, locks and isolates usa
     expect(retired.status()).toBe(410);
   }
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
-  await page.getByLabel('Username', { exact: true }).fill(username);
+  await page.getByLabel('Email address', { exact: true }).fill(username);
   await page.getByLabel('New password', { exact: true }).fill(password);
   await page.getByLabel('Confirm password', { exact: true }).fill(password);
-  await page.getByRole('button', { name: 'Prepare my vault' }).click();
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await page.getByRole('checkbox').check();
   await page.getByRole('button', { name: 'Create my account' }).click();
   await expect(page.getByRole('heading', { name: 'Your private usage starts here.' })).toBeVisible();

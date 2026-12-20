@@ -1,7 +1,7 @@
 # Encrypted usage reporting
 
 Create a new workspace on the dashboard and save the recovery code privately.
-Use your verified email or existing Vault username for sign-in. The reporter's
+Use your sign-in email or existing Vault username for sign-in. The reporter's
 `--username` accepts either. Old Supabase credentials and tokens remain retired.
 
 ## What administrators can see

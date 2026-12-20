@@ -65,12 +65,9 @@ export function createAuthClient(base = '/vault/', fetchRequest: typeof fetch = 
         void response.body?.cancel().catch(() => undefined);
         if (authenticated && requestRevision === revision && (response.status === 401 || response.status === 409)) lockAuthSession();
         const message = response.status === 429 ? 'Too many attempts. Wait a little before trying again.'
-          : path === 'email/request' && response.status === 422 ? 'Enter a valid email address.'
-          : path === 'email/request' ? 'Could not send a code. Try again in a minute.'
-          : path === 'email/verify' && response.status === 400 ? 'The code is incorrect or expired. Try again or request another code.'
-          : path === 'email/verify' && response.status === 403 ? 'Check your current password and request another code.'
-          : path === 'email/verify' && response.status === 422 ? 'This address cannot be linked. Try another address.'
-          : path === 'register' && response.status === 410 ? 'Verification expired. Please start again.'
+          : path === 'email/link' && response.status === 403 ? 'Check your current password.'
+          : path === 'email/link' && response.status === 422 ? 'This address is invalid or already in use.'
+          : path === 'register' && response.status === 422 ? 'Check your sign-in details or sign in if you already have an account.'
           : path === 'login' && response.status === 401 ? 'Check your email or username and password.'
           : authenticated && [401, 409].includes(response.status) ? 'Your session has ended. Sign in again to continue.'
           : response.status === 403 ? 'This request was not allowed. Check your details or sign in again.'
@@ -93,13 +90,9 @@ export function createAuthClient(base = '/vault/', fetchRequest: typeof fetch = 
     session: async () => session(await request('session', 'GET', undefined, false)),
     challenge: async (username: string): Promise<Challenge> => parseChallenge(await request('challenge', 'POST', { username }, false)),
     login: async (username: string, authProof: string) => session(await request('login', 'POST', { username, authProof }, false)),
-    requestCode: (email: string, purpose: 'signup' | 'link') =>
-      request<{ challenge: string }>('email/request', 'POST', { email, purpose }, purpose === 'link'),
-    verifyCode: (email: string, challenge: string, code: string) =>
-      request<{ emailTicket: string }>('email/verify', 'POST', { email, purpose: 'signup', challenge, code }, false),
-    linkEmail: (email: string, challenge: string, code: string, currentAuthProof: string) =>
-      request<{ email: string }>('email/verify', 'POST', { email, purpose: 'link', challenge, code, currentAuthProof }),
-    register: async (username: string, credentials: { emailTicket?: string; authProof: string; recoveryAuthProof: string; keyEnvelope: KeyEnvelope }) => session(await request('register', 'POST', { username, ...credentials }, false)),
+    linkEmail: (email: string, currentAuthProof: string) =>
+      request<{ email: string }>('email/link', 'POST', { email, currentAuthProof }),
+    register: async (username: string, credentials: { authProof: string; recoveryAuthProof: string; keyEnvelope: KeyEnvelope }) => session(await request('register', 'POST', { username, ...credentials }, false)),
     recoveryEnvelope: async (username: string, recoveryAuthProof: string) => {
       const result = await request<{ keyEnvelope: unknown }>('recovery/envelope', 'POST', { username, recoveryAuthProof }, false);
       return parseKeyEnvelope(result.keyEnvelope);

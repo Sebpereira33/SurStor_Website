@@ -85,7 +85,7 @@ public final class AccountStore implements AutoCloseable {
     private record StoredApiToken(ApiToken info, String userId) {}
     private static final class State {
         final Map<String, Account> accounts = new HashMap<>();
-        // Existing username accounts can add one verified login alias without changing their vault ID.
+        // Existing username accounts can add one login alias without changing their vault ID.
         final Map<String, String> aliases = new HashMap<>();
         final Map<String, StoredSession> sessions = new HashMap<>();
         final Map<String, StoredApiToken> tokens = new HashMap<>();
@@ -374,7 +374,7 @@ public final class AccountStore implements AutoCloseable {
 
     synchronized void linkEmail(Authenticated auth, String email, String currentProof) throws IOException {
         requireOpen();
-        String normalized = EmailVerification.normalize(email);
+        String normalized = normalizeEmail(email);
         if (auth == null || auth.apiToken || auth.expiresAt <= now()
                 || state.sessions.values().stream().noneMatch(s -> s.id.equals(auth.sessionId) && s.userId.equals(auth.user.id)))
             throw new SecurityException();
@@ -387,9 +387,23 @@ public final class AccountStore implements AutoCloseable {
         commit(next);
     }
 
+    // An email is a login identifier only. Never infer inbox ownership or privileges from it.
+    static String normalizeEmail(String raw) {
+        if (raw == null || raw.length() > 254 || !raw.matches("[!-~]+")) throw new IllegalArgumentException();
+        String email = raw.toLowerCase(Locale.ROOT);
+        int at = email.indexOf('@');
+        if (at < 1 || at > 64 || email.startsWith(".") || email.contains("..") || email.contains(".@")
+                || !email.substring(0, at).matches("[a-z0-9.!#$%&'*+/=?^_\u0060{|}~-]+")) throw new IllegalArgumentException();
+        String[] parts = email.substring(at + 1).split("\\.", -1);
+        if (parts.length < 2) throw new IllegalArgumentException();
+        for (String part : parts)
+            if (!part.matches("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")) throw new IllegalArgumentException();
+        return email;
+    }
+
     private static String username(String username) {
         if (username == null) throw new IllegalArgumentException("Username is required");
-        if (username.contains("@")) return EmailVerification.normalize(username);
+        if (username.contains("@")) return normalizeEmail(username);
         String normalized = username.toLowerCase(Locale.ROOT);
         if (!normalized.matches("[a-z0-9._-]{3,48}"))
             throw new IllegalArgumentException("Username must be 3–48 ASCII letters, digits, dots, underscores or hyphens");
@@ -599,7 +613,7 @@ public final class AccountStore implements AutoCloseable {
             if (version == 4) {
                 for (int left = count(in, state.accounts.size()); left > 0; left--) {
                     String id = owner(state, in.readUTF()), email = in.readUTF();
-                    if (!EmailVerification.normalize(email).equals(email) || state.accounts.get(id).user.username.contains("@")
+                    if (!normalizeEmail(email).equals(email) || state.accounts.get(id).user.username.contains("@")
                             || state.accounts.values().stream().anyMatch(a -> a.user.username.equals(email))
                             || state.aliases.containsValue(email) || state.aliases.put(id, email) != null)
                         throw new IOException("Invalid email alias");

@@ -83,7 +83,4 @@
   .topbar-right .avatar:has(+.account-open-button) { display:none; }
 }
 .account-form-card > p, .account-name, .account-description, .recovery-code > span { overflow-wrap: anywhere; }
-.email-code { font-variant-numeric: tabular-nums; letter-spacing: .25em; }
-.email-actions { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
-.email-actions .text-button:disabled { opacity: .65; cursor: default; }
 .account-modal .account-form { display: grid; gap: 1rem; }
