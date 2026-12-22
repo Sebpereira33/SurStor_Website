@@ -8,6 +8,34 @@ import prices
 
 
 class CatalogTest(unittest.TestCase):
+    def test_moonshot_requires_matching_usd_rates_including_cache(self):
+        primary = {'litellm_provider':'moonshot', 'mode':'chat', 'input_cost_per_token':2e-6,
+                   'output_cost_per_token':1e-5, 'cache_read_input_token_cost':2e-7}
+        lite = {'moonshot/kimi-k3.1-pro':primary}
+        cost = {'input':2, 'output':10, 'cache_read':0.2}
+        models = {'moonshotai':{'models':{'kimi-k3.1-pro':{'cost':cost}}}}
+        self.assertEqual(prices.normalize(lite, models, '2026-12-22'),
+                         {'moonshotai/kimi-k3.1-pro':[{'above':0,'input':2000000,
+                                                       'output':10000000,'cache_read':200000}]})
+        cost['cache_read'] = 0.3
+        self.assertEqual(prices.normalize(lite, models, '2026-12-22'), {})
+
+    def test_same_day_deployment_only_adds_missing_rates(self):
+        day = prices.datetime.now(prices.timezone.utc).date().isoformat()
+        def catalog(start, rates):
+            return {'checked':day, 'versions':[{'from':start, 'rates':rates}]}
+        with tempfile.TemporaryDirectory() as folder:
+            target, seed = Path(folder)/'current.json', Path(folder)/'seed.json'
+            prices.save(seed, catalog(day, {'old':2, 'moonshotai/kimi-k3':3}))
+            with patch.object(prices, 'OUTPUT', target), patch.object(prices, 'SEED', seed):
+                prices.save(target, catalog(day, {'old':1}))
+                prices.sync()
+                self.assertEqual(json.loads(target.read_text()), catalog(day, {'old':1, 'moonshotai/kimi-k3':3}))
+                previous = catalog('2026-01-01', {'old':1})
+                prices.save(target, previous)
+                prices.sync()
+                self.assertEqual(json.loads(target.read_text()), previous)
+
     def test_rates_use_consistent_units_and_exclude_disagreements(self):
         primary = {'litellm_provider':'openai', 'mode':'chat', 'input_cost_per_token':2.5e-6,
                    'output_cost_per_token':15e-6, 'cache_read_input_token_cost':2.5e-7}

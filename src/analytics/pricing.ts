@@ -3,7 +3,7 @@ import { exact, type EventData } from './stats'
 
 // Integer microdollars per million standard text tokens. No floats in billing math.
 type Tier = { above: number; input: number; output: number; cache_read?: number; cache_write?: number }
-type Version = { from: string; through?: string; rates: Record<string, Tier[]> }
+type Version = { from: string; through?: string; rates: Partial<Record<string, Tier[]>> }
 export type Catalog = { checked: string; versions: Version[] }
 export const bundled: Catalog = initial
 const validDate = (value: string) => typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value)
@@ -34,6 +34,25 @@ export function validCatalog(value: Catalog): boolean {
   return true
 }
 
+const kimiProviders = new Set(['moonshotai', 'moonshot', 'moonshot-ai', 'kimi', 'kimi-code', 'kimi-code-plan-global'])
+
+function rateKey(e: EventData) {
+  const source = e.provider.toLowerCase()
+  const model = e.model.toLowerCase()
+  const prefix = model.includes('/') ? model.split('/')[0] : ''
+  const kimiModel = kimiProviders.has(prefix) ? model.slice(prefix.length + 1) : model
+  // Compatible clients can label a Kimi request with the host's default provider.
+  const compatible = (source === 'anthropic' && e.integration === 'claude-code')
+    || (source === 'openai' && e.integration === 'codex')
+  if (kimiProviders.has(source) || (compatible && (kimiProviders.has(prefix) || kimiModel.startsWith('kimi-k')))) {
+    const name = /^k\d/.test(kimiModel) ? 'kimi-' + kimiModel : kimiModel
+    return 'moonshotai/' + name
+  }
+  const provider = source === 'gemini' ? 'google' : source
+  const strip = prefix === provider || (prefix === 'gemini' && provider === 'google')
+  return provider + '/' + (strip ? model.slice(prefix.length + 1) : model)
+}
+
 export function estimate(e: EventData, catalog: Catalog, sample = false) {
   if (e.cost || e.input_tokens === null || e.output_tokens === null) return null
   const date = sample ? catalog.checked : new Date(e.occurred_at).toISOString().slice(0,10)
@@ -43,14 +62,7 @@ export function estimate(e: EventData, catalog: Catalog, sample = false) {
   if (i < 0) return null
   const version = catalog.versions[i]
   if (version.through && date > version.through) return null
-  const source = e.provider.toLowerCase()
-  const provider = source === 'gemini' ? 'google' : source
-  let model = e.model.toLowerCase()
-  const prefix = model.split('/')[0]
-  if (model.includes('/') && (prefix === provider || (prefix === 'gemini' && provider === 'google'))) {
-    model = model.slice(prefix.length+1)
-  }
-  const tiers = version.rates[provider+'/'+model]
+  const tiers = version.rates[rateKey(e)]
   if (!tiers) return null
   let tier = tiers[0]
   for (const candidate of tiers) if (e.input_tokens > candidate.above) tier = candidate

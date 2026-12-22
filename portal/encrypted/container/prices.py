@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 LITE = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json'
 MODELS = 'https://models.dev/api.json'
 PROVIDERS = {'openai': 'openai', 'anthropic': 'anthropic', 'gemini': 'google',
+             'moonshot': 'moonshotai',
              'deepseek': 'deepseek', 'xai': 'xai', 'mistral': 'mistral', 'groq': 'groq'}
 FIELDS = {'input': 'input_cost_per_token', 'output': 'output_cost_per_token',
           'cache_read': 'cache_read_input_token_cost', 'cache_write': 'cache_creation_input_token_cost'}
@@ -121,6 +122,16 @@ def sync():
     if current['checked'] < today:
         table = normalize(fetch(LITE), fetch(MODELS), today)
         save(OUTPUT, update(current, table, today))
+    elif current['checked'] == today and current['versions'][-1]['from'] == today:
+        # A deployment can add coverage after today's sync. Only fill missing
+        # keys for a single day, without rewriting prices already observed.
+        seed = json.loads(SEED.read_text())
+        if seed['checked'] == today:
+            rates = current['versions'][-1]['rates']
+            additions = seed['versions'][-1]['rates']
+            if additions.keys() - rates.keys():
+                current['versions'][-1]['rates'] = {**additions, **rates}
+                save(OUTPUT, current)
 
 
 if __name__ == '__main__':

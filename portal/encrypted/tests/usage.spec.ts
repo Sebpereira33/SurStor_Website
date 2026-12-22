@@ -153,6 +153,23 @@ test('catalog pricing accounts for cache reads, writes and standard output exact
   expect(estimate({...e,occurred_at:'2026-12-14T23:59:59Z'},bundled)).toBeNull();
 });
 
+test('Kimi estimates use the exact model, provider and cache rates without overriding supplied costs',()=>{
+  const e = validateEvent(event({provider:'moonshot', model:'moonshotai/kimi-k3.1-pro', occurred_at:'2026-12-22T00:00:00Z'}));
+  expect(validCatalog(bundled)).toBe(true);
+  expect(estimate(e,bundled)).toMatchObject({amount:'0.001050',currency:'USD',kind:'estimated'});
+  expect(estimate({...e,provider:'kimi-code',model:'K3.1-Pro'},bundled)?.amount).toBe('0.001050');
+  expect(estimate({...e,provider:'anthropic',model:'kimi-k3.1-pro'},bundled)?.amount).toBe('0.001050');
+  expect(estimate({...e,provider:'openai',integration:'codex',model:'kimi-code/k3'},bundled)?.amount).toBe('0.001575');
+  expect(estimate({...e,provider:'moonshotai',model:'kimi-k3.1-pro-highspeed'},bundled)?.amount).toBe('0.001900');
+  expect(estimate({...e,provider:'kimi',model:'kimi-k2.6',cache_write_tokens:0},bundled)?.amount).toBe('0.000530');
+  expect(estimate({...e,model:'kimi-k2.7-code',cache_write_tokens:0},bundled)?.amount).toBe('0.000560');
+  for (const patch of [{provider:'local'}, {provider:'openrouter'}, {provider:'moonshotai-cn'},
+    {model:'kimi-for-coding'}, {model:'kimi-latest'}, {model:'kimi-k2.6'}, {occurred_at:'2026-12-21T23:59:59Z'},
+    {cost:{currency:'USD',amount:'0',kind:'provider_reported'}}]) {
+    expect(estimate({...e,...patch},bundled)).toBeNull();
+  }
+});
+
 test('selects the applicable context tier and preserves price versions by UTC event day',()=>{
   const e = validateEvent(event({provider:'openai',model:'gpt-5.4',occurred_at:'2026-12-15T09:00:00Z',
     cache_read_tokens:0,cache_write_tokens:0,input_tokens:272000,output_tokens:0}));
@@ -160,11 +177,12 @@ test('selects the applicable context tier and preserves price versions by UTC ev
   expect(estimate({...e,input_tokens:272001},bundled)?.amount).toBe('1.360005');
   expect(estimate({...e,cache_write_tokens:25},bundled)).toBeNull();
   const later = {...e,occurred_at:'2026-12-16T00:00:01Z'};
-  expect(estimate(later,bundled)).toBeNull();
+  const first = {from:'2026-12-15', rates:bundled.versions[0].rates};
+  expect(estimate(later,{checked:first.from,versions:[first]})).toBeNull();
   expect(estimate(later,{checked:'2026-12-17',versions:[
-    {...bundled.versions[0],through:'2026-12-15'}, {...bundled.versions[0],from:'2026-12-17'}
+    {...first,through:'2026-12-15'}, {...first,from:'2026-12-17'}
   ]})).toBeNull();
-  const catalog={checked:'2026-12-16',versions:[...bundled.versions,{from:'2026-12-16',
+  const catalog={checked:'2026-12-16',versions:[first,{from:'2026-12-16',
     rates:{'openai/gpt-5.4':[{above:0,input:1000000,output:1000000}]}}]};
   expect(estimate(e,catalog)?.amount).toBe('0.680000');
   expect(estimate(later,catalog)?.amount).toBe('0.272000');
