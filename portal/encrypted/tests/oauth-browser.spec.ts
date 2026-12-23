@@ -92,5 +92,32 @@ test('OAuth discovery, explicit consent, token exchange through nginx and revoca
     // The proxy must retain Basic authentication for revocation as well as token exchange.
     expect((await remote.request.post(origin + '/vault/oauth/revoke', { headers: tokenArgs.headers,
       form: { token: credential.refresh_token } })).status()).toBe(200);
+
+    // Reconnecting requires fresh consent and must leave the previous grant revoked.
+    const revoked = credential;
+    const nextVerifier = randomBytes(32).toString('base64url');
+    const nextState = randomUUID();
+    params.set('state', nextState);
+    params.set('code_challenge', createHash('sha256').update(nextVerifier).digest('base64url'));
+    await page.goto(origin + '/vault/oauth/authorize?' + params);
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    await page.getByRole('button', { name: 'Unlock vault', exact: true }).click();
+    await expect(page.getByText(username, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Allow usage reporting' }).click();
+    await expect(page).toHaveURL(/code=oc_/);
+    const nextCallback = new URL(page.url());
+    expect(nextCallback.searchParams.get('state')).toBe(nextState);
+    const reconnect = await remote.request.post(origin + '/vault/oauth/token', {
+      headers: tokenArgs.headers, form: { ...tokenArgs.form,
+        code: nextCallback.searchParams.get('code')!, code_verifier: nextVerifier }
+    });
+    expect(reconnect.status()).toBe(200);
+    credential = await reconnect.json();
+    expect((await remote.request.post(origin + '/vault/oauth/token', { headers: tokenArgs.headers,
+      form: { grant_type: 'refresh_token', refresh_token: revoked.refresh_token, resource } })).status()).toBe(400);
+    expect((await call('surstor_check_connection')).status()).toBe(200);
+    expect((await remote.request.post(origin + '/vault/oauth/revoke', { headers: tokenArgs.headers,
+      form: { token: credential.refresh_token } })).status()).toBe(200);
+    expect((await call('surstor_check_connection')).status()).toBe(401);
   } finally { await remote.close(); }
 });
