@@ -41,22 +41,29 @@ class UsageOAuthTest {
     final class Fixture implements AutoCloseable {
         final Time time = new Time();
         final UsageOAuth oauth = new UsageOAuth(CONFIG, ORIGIN, "/vault", time);
-        final AccountStore accounts;
+        AccountStore accounts;
         final AccountStore.User user;
-        Fixture() throws Exception {
+        Fixture() throws Exception { this("alice"); }
+        Fixture(String username) throws Exception {
             Path key = dir.resolve("master.key"); Files.write(key, AccountCrypto.random(32));
             accounts = new AccountStore(dir.resolve("data"), key, 100, time);
             var envelope = Map.of("version", 1, "vaultId", UUID.randomUUID().toString(),
                 "kdf", Map.of("name", "PBKDF2-SHA256", "iterations", 600000, "salt", binary(32)),
                 "password", Map.of("iv", binary(12), "ciphertext", binary(48)),
                 "recovery", Map.of("iv", binary(12), "ciphertext", binary(48)));
-            user = accounts.register("alice", binary(32), binary(32), JSON.toString(envelope)).user();
+            user = accounts.register(username, binary(32), binary(32), JSON.toString(envelope)).user();
         }
         String begin() { return URI.create(oauth.begin(encoded(authorization()))).getFragment().substring("oauth=".length()); }
         String code() throws Exception {
             return UsageOAuth.form(URI.create(oauth.approve(begin(), accounts, user, binary(32))).getRawQuery()).get("code");
         }
-        Map<String,Object> exchange(String code) { return oauth.exchange(basic(SECRET), encoded(token(code)), accounts); }
+        Map<String,Object> exchange(String code) throws Exception { return oauth.exchange(basic(SECRET), encoded(token(code)), accounts); }
+        Map<String,Object> refresh(String token) throws Exception {
+            return oauth.exchange(basic(SECRET), encoded(Map.of("grant_type", "refresh_token", "refresh_token", token, "resource", RESOURCE)), accounts);
+        }
+        void restart() throws Exception {
+            accounts.close(); accounts = new AccountStore(dir.resolve("data"), dir.resolve("master.key"), 100, time);
+        }
         @Override public void close() throws Exception { accounts.close(); }
     }
     @Test void standardPkceVector() {
@@ -137,5 +144,152 @@ class UsageOAuthTest {
         assertThrows(IllegalArgumentException.class, () -> new UsageOAuth.Config("chatgpt", "short", Set.of(REDIRECT)));
         assertThrows(IllegalArgumentException.class, () -> new UsageOAuth.Config("chatgpt", SECRET, Set.of("https://chatgpt.com/callback#fragment")));
         assertFalse(CONFIG.toString().contains(SECRET));
+    }
+
+    @Test void refreshSurvivesRestartAndExpiredAccessAndPreservesStableRevocation() throws Exception {
+        try (var f = new Fixture()) {
+            var first = f.exchange(f.code());
+            String original = (String) first.get("access_token"), refresh = (String) first.get("refresh_token");
+            String grantId = f.accounts.listApiTokens(f.user).getFirst().id();
+            f.time.millis += UsageOAuth.ACCESS_TTL;
+            f.restart();
+            assertNull(f.accounts.authenticateApiToken(original));
+            assertEquals(grantId, f.accounts.listApiTokens(f.user).getFirst().id());
+            // A new OAuth process also needs no in-memory authorization state to renew.
+            var restartedOAuth = new UsageOAuth(CONFIG, ORIGIN, "/vault", f.time);
+            var renewed = restartedOAuth.exchange(basic(SECRET), encoded(Map.of("grant_type", "refresh_token",
+                "refresh_token", refresh, "resource", RESOURCE)), f.accounts);
+            assertNotEquals(refresh, renewed.get("refresh_token"));
+            assertNotEquals(original, renewed.get("access_token"));
+            assertTrue(f.accounts.authenticateApiToken((String) renewed.get("access_token")).uploadOnly());
+            assertEquals(grantId, f.accounts.listApiTokens(f.user).getFirst().id());
+            f.accounts.revokeApiToken(f.user, grantId);
+            f.restart();
+            assertNull(f.accounts.authenticateApiToken((String) renewed.get("access_token")));
+            assertThrows(UsageOAuth.Failure.class, () -> f.refresh((String) renewed.get("refresh_token")));
+        }
+    }
+
+    @Test void authenticReplayRevokesFamilyWithoutAffectingOtherKeys() throws Exception {
+        try (var f = new Fixture()) {
+            var independent = f.accounts.createApiToken(f.user, "Existing Simple key", true, binary(32));
+            var first = f.exchange(f.code());
+            var second = f.refresh((String) first.get("refresh_token"));
+            assertNull(f.accounts.authenticateApiToken((String) first.get("access_token")));
+            assertThrows(UsageOAuth.Failure.class, () -> f.refresh((String) first.get("refresh_token")));
+            f.restart();
+            assertNull(f.accounts.authenticateApiToken((String) second.get("access_token")));
+            assertThrows(UsageOAuth.Failure.class, () -> f.refresh((String) second.get("refresh_token")));
+            assertNotNull(f.accounts.authenticateApiToken(independent.secret()));
+        }
+    }
+
+    @Test void forgedRefreshWrongResourceScopeAndClientCannotRevokeConnection() throws Exception {
+        try (var f = new Fixture()) {
+            var first = f.exchange(f.code()); String refresh = (String) first.get("refresh_token");
+            String forged = refresh.substring(0, refresh.length() - 1) + (refresh.endsWith("A") ? "B" : "A");
+            assertThrows(UsageOAuth.Failure.class, () -> f.refresh(forged));
+            assertNull(f.accounts.refreshOAuthGrant(refresh, "other-client", RESOURCE));
+            for (var change : Map.of("resource", "https://other.example/mcp", "scope", "vault:read").entrySet()) {
+                var p = new HashMap<>(Map.of("grant_type", "refresh_token", "refresh_token", refresh, "resource", RESOURCE));
+                p.put(change.getKey(), change.getValue());
+                assertThrows(UsageOAuth.Failure.class, () -> f.oauth.exchange(basic(SECRET), encoded(p), f.accounts));
+            }
+            assertNotNull(f.refresh(refresh).get("access_token"));
+        }
+    }
+
+    @Test void refreshHasIdleAndAbsoluteExpiry() throws Exception {
+        try (var f = new Fixture()) {
+            var first = f.exchange(f.code());
+            f.time.millis += AccountStore.OAUTH_IDLE_TTL;
+            assertThrows(UsageOAuth.Failure.class, () -> f.refresh((String) first.get("refresh_token")));
+            var active = f.exchange(f.code());
+            for (int i = 0; i < 4; i++) {
+                f.time.millis += 20 * AccountStore.SESSION_TTL;
+                active = f.refresh((String) active.get("refresh_token"));
+            }
+            f.time.millis += 10 * AccountStore.SESSION_TTL;
+            String refresh = (String) active.get("refresh_token");
+            assertThrows(UsageOAuth.Failure.class, () -> f.refresh(refresh));
+            assertTrue(f.accounts.listApiTokens(f.user).isEmpty());
+        }
+    }
+
+    @Test void revocationIsAuthenticatedIdempotentAndCoversAccessOrRefresh() throws Exception {
+        try (var f = new Fixture()) {
+            for (String field : List.of("access_token", "refresh_token")) {
+                var first = f.exchange(f.code()); String body = encoded(Map.of("token", (String) first.get(field)));
+                assertThrows(UsageOAuth.Failure.class, () -> f.oauth.revoke(basic("wrong"), body, f.accounts));
+                assertNotNull(f.accounts.authenticateApiToken((String) first.get("access_token")));
+                f.oauth.revoke(basic(SECRET), body, f.accounts);
+                f.oauth.revoke(basic(SECRET), body, f.accounts);
+                assertNull(f.accounts.authenticateApiToken((String) first.get("access_token")));
+                assertThrows(UsageOAuth.Failure.class, () -> f.refresh((String) first.get("refresh_token")));
+            }
+        }
+    }
+
+    @Test void migratesUsernameRegistryOnlyOnFirstGrantAndNeverDowngrades() throws Exception {
+        verifyRegistryMigration("alice", 3);
+    }
+    @Test void migratesEmailRegistryAndPreservesExistingKeys() throws Exception {
+        verifyRegistryMigration("alice@example.com", 4);
+    }
+    private void verifyRegistryMigration(String username, int originalVersion) throws Exception {
+        try (var f = new Fixture(username)) {
+            byte[] master = Files.readAllBytes(dir.resolve("master.key"));
+            Path registry = dir.resolve("data/accounts.enc");
+            assertEquals(originalVersion, java.nio.ByteBuffer.wrap(AccountCrypto.decrypt(master, Files.readAllBytes(registry))).getInt());
+            var simple = f.accounts.createApiToken(f.user, "Existing Simple", true, binary(32));
+            var first = f.exchange(f.code());
+            byte[] plaintext = AccountCrypto.decrypt(master, Files.readAllBytes(registry));
+            assertEquals(5, java.nio.ByteBuffer.wrap(plaintext).getInt());
+            String persisted = new String(plaintext, StandardCharsets.ISO_8859_1);
+            assertFalse(persisted.contains((String) first.get("refresh_token")));
+            assertFalse(persisted.contains((String) first.get("access_token")));
+            f.restart();
+            assertEquals(username, f.accounts.authenticateApiToken(simple.secret()).user().username());
+            f.oauth.revoke(basic(SECRET), encoded(Map.of("token", (String) first.get("refresh_token"))), f.accounts);
+            f.restart();
+            assertEquals(5, java.nio.ByteBuffer.wrap(AccountCrypto.decrypt(master, Files.readAllBytes(registry))).getInt());
+            assertNotNull(f.accounts.authenticateApiToken(simple.secret()));
+        }
+    }
+
+    @Test void refreshReuseAcrossConcurrentRequestsRevokesTheFamily() throws Exception {
+        try (var f = new Fixture()) {
+            var first = f.exchange(f.code()); String refresh = (String) first.get("refresh_token");
+            var start = new java.util.concurrent.CountDownLatch(1);
+            try (var workers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+                java.util.concurrent.Callable<AccountStore.OAuthTokens> request = () -> {
+                    start.await(); return f.accounts.refreshOAuthGrant(refresh, "chatgpt", RESOURCE);
+                };
+                var a = workers.submit(request); var b = workers.submit(request); start.countDown();
+                var ar = a.get(); var br = b.get();
+                assertNotEquals(ar == null, br == null);
+                var issued = ar == null ? br : ar;
+                assertNull(f.accounts.authenticateApiToken(issued.accessToken()));
+                assertNull(f.accounts.refreshOAuthGrant(issued.refreshToken(), "chatgpt", RESOURCE));
+            }
+        }
+    }
+
+    @Test void failedRotationReturnsNoReplacementAndPoisonsTheStore() throws Exception {
+        try (var f = new Fixture()) {
+            var first = f.exchange(f.code()); String refresh = (String) first.get("refresh_token");
+            Path registry = dir.resolve("data/accounts.enc"), backup = dir.resolve("data/before-failure.enc");
+            Files.move(registry, backup);
+            Files.createDirectory(registry); // A file cannot atomically replace a directory.
+            try {
+                assertThrows(java.io.IOException.class, () -> f.refresh(refresh));
+                assertThrows(IllegalStateException.class, () -> f.accounts.authenticateApiToken((String) first.get("access_token")));
+                assertThrows(IllegalStateException.class, () -> f.refresh(refresh));
+            } finally {
+                f.accounts.close(); Files.delete(registry); Files.move(backup, registry);
+            }
+            f.restart();
+            assertNotNull(f.refresh(refresh).get("refresh_token"));
+        }
     }
 }

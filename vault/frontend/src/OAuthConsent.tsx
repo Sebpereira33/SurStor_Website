@@ -36,7 +36,8 @@ export function OAuthConsent({ requestId, session }: { requestId: string; sessio
     {request && <>
       <p>Allow {request.clientName} to submit usage metadata to this account?</p>
       <p>Reports are processed over HTTPS and encrypted before storage. This connection can check connectivity and upload reports. It cannot read your vault or change your account.</p>
-      <p>Access expires after 15 minutes. You can revoke it under Connect &amp; import. Automatic usage collection is not included; measured counts must come from your tool.</p>
+      <p>ChatGPT can renew access automatically. This connection expires after 30 days without renewal or after 90 days, whichever comes first. You can revoke it under Connect &amp; import.</p>
+      <p>Automatic usage collection is not included; measured counts must come from your tool.</p>
       {session.usageAnalytics && <p>Your SurStor administrator can view summaries of new usage reports.</p>}
       <button className="button primary" disabled={busy} onClick={() => void decide(true)}>Allow usage reporting</button>
       <button className="button secondary" disabled={busy} onClick={() => void decide(false)}>Cancel</button>

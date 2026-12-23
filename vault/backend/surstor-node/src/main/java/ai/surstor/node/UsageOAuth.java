@@ -8,7 +8,7 @@ import java.security.MessageDigest;
 import java.time.Clock;
 import java.util.*;
 
-/** Bounded, pre-registered OAuth client for usage upload only. No dynamic registration or refresh grant. */
+/** Bounded, pre-registered OAuth client for usage upload only, with durable rotating refresh grants. */
 final class UsageOAuth {
     static final long ACCESS_TTL = 15 * 60_000L;
     private static final long REQUEST_TTL = 10 * 60_000L, CODE_TTL = 60_000L;
@@ -61,9 +61,10 @@ final class UsageOAuth {
     Map<String,Object> serverMetadata() {
         return Map.of("issuer", issuer, "authorization_endpoint", issuer + base + "/oauth/authorize",
             "token_endpoint", issuer + base + "/oauth/token", "response_types_supported", List.of("code"),
-            "grant_types_supported", List.of("authorization_code"), "scopes_supported", List.of("usage:write"),
+            "grant_types_supported", List.of("authorization_code", "refresh_token"), "scopes_supported", List.of("usage:write"),
             "token_endpoint_auth_methods_supported", List.of("client_secret_basic"),
-            "code_challenge_methods_supported", List.of("S256"), "authorization_response_iss_parameter_supported", true);
+            "code_challenge_methods_supported", List.of("S256"), "authorization_response_iss_parameter_supported", true,
+            "revocation_endpoint", issuer + base + "/oauth/revoke");
     }
     String challengeHeader() {
         return "Bearer resource_metadata=\"" + issuer + "/.well-known/oauth-protected-resource" + base
@@ -106,13 +107,18 @@ final class UsageOAuth {
         requests.remove(digest(id));
         return callback(p, "code", code);
     }
-    synchronized Map<String,Object> exchange(String authorization, String encodedForm, AccountStore accounts) {
+    synchronized Map<String,Object> exchange(String authorization, String encodedForm, AccountStore accounts) throws java.io.IOException {
         authenticateClient(authorization);
         Map<String,String> p = form(encodedForm);
-        allowed(p, Set.of("grant_type", "code", "redirect_uri", "code_verifier", "resource", "client_id"));
-        if (!"authorization_code".equals(p.get("grant_type"))) throw fail("unsupported_grant_type");
         if (p.containsKey("client_id") && !config.clientId.equals(p.get("client_id"))) throw fail("invalid_client");
         if (!resource.equals(p.get("resource"))) throw fail("invalid_target");
+        if ("refresh_token".equals(p.get("grant_type"))) {
+            allowed(p, Set.of("grant_type", "refresh_token", "resource", "scope", "client_id"));
+            if (p.containsKey("scope") && !"usage:write".equals(p.get("scope"))) throw fail("invalid_scope");
+            return tokenResponse(accounts.refreshOAuthGrant(p.get("refresh_token"), config.clientId, resource));
+        }
+        if (!"authorization_code".equals(p.get("grant_type"))) throw fail("unsupported_grant_type");
+        allowed(p, Set.of("grant_type", "code", "redirect_uri", "code_verifier", "resource", "client_id"));
         String raw = p.get("code");
         if (raw == null || raw.length() > 256) throw fail("invalid_grant");
         prune(); Code code = codes.remove(digest(raw)); // Each exchange attempt consumes the code.
@@ -121,8 +127,23 @@ final class UsageOAuth {
                 || verifier == null || !verifier.matches("[A-Za-z0-9._~-]{43,128}")
                 || !equal(code.request.challenge, pkce(verifier)) || accounts.authenticateApiToken(code.accessToken) == null)
             throw fail("invalid_grant");
-        return Map.of("access_token", code.accessToken, "token_type", "Bearer",
-            "expires_in", Math.max(0, (code.accessExpires - now()) / 1000), "scope", "usage:write");
+        return tokenResponse(accounts.createOAuthGrant(code.accessToken, config.clientId, resource));
+    }
+    private Map<String,Object> tokenResponse(AccountStore.OAuthTokens tokens) {
+        if (tokens == null) throw fail("invalid_grant");
+        return Map.of("access_token", tokens.accessToken(), "refresh_token", tokens.refreshToken(), "token_type", "Bearer",
+            "expires_in", Math.max(0, (tokens.accessExpiresAt() - now()) / 1000), "scope", "usage:write");
+    }
+    synchronized Map<String,Object> revoke(String authorization, String encodedForm, AccountStore accounts) throws java.io.IOException {
+        authenticateClient(authorization);
+        Map<String,String> p = form(encodedForm);
+        allowed(p, Set.of("token", "token_type_hint", "client_id"));
+        if (p.containsKey("client_id") && !config.clientId.equals(p.get("client_id"))) throw fail("invalid_client");
+        String token = p.get("token");
+        if (token == null || token.isEmpty() || token.length() > 256) throw fail("invalid_request");
+        // Unknown tokens return success, as required for idempotent OAuth revocation.
+        accounts.revokeOAuthCredential(token, config.clientId, resource);
+        return Map.of();
     }
     private void authenticateClient(String authorization) {
         try {

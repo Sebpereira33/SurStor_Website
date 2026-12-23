@@ -141,7 +141,7 @@ final class AccountGateway implements AutoCloseable {
         if (oauth != null && method.equals("GET") && path.equals("/.well-known/oauth-authorization-server")) {
             reply(x, 200, oauth.serverMetadata()); return;
         }
-        if (oauth != null && path.equals(base + "/oauth/token")) {
+        if (oauth != null && (path.equals(base + "/oauth/token") || path.equals(base + "/oauth/revoke"))) {
             if (!method.equals("POST")) throw problem(405, "METHOD_NOT_ALLOWED", "Use POST.");
             if (cookie(x) != null) throw new UsageOAuth.Failure(400, "invalid_request");
             rate(authentication, "oauth-token");
@@ -150,7 +150,9 @@ final class AccountGateway implements AutoCloseable {
                     || header(x, "Content-Encoding") != null) throw new UsageOAuth.Failure(400, "invalid_request");
             byte[] body = x.getRequestBody().readNBytes(16_385);
             if (body.length > 16_384) throw new UsageOAuth.Failure(400, "invalid_request");
-            reply(x, 200, oauth.exchange(header(x, "Authorization"), new String(body, StandardCharsets.UTF_8), accounts)); return;
+            String form = new String(body, StandardCharsets.UTF_8);
+            reply(x, 200, path.endsWith("/revoke") ? oauth.revoke(header(x, "Authorization"), form, accounts)
+                : oauth.exchange(header(x, "Authorization"), form, accounts)); return;
         }
         if (path.equals(base + "/mcp")) { mcp(x, false); return; }
         if (path.equals(base + "/api/usage-mcp")) { mcp(x, true); return; }

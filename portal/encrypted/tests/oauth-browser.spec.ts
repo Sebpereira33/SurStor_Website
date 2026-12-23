@@ -19,7 +19,10 @@ test('OAuth discovery, explicit consent, token exchange through nginx and revoca
   try {
     const discovery = await remote.request.get(origin + '/.well-known/oauth-authorization-server');
     expect(discovery.status()).toBe(200);
-    expect((await discovery.json()).token_endpoint_auth_methods_supported).toEqual(['client_secret_basic']);
+    const issuer = await discovery.json();
+    expect(issuer.token_endpoint_auth_methods_supported).toEqual(['client_secret_basic']);
+    expect(issuer.grant_types_supported).toEqual(['authorization_code', 'refresh_token']);
+    expect(issuer.revocation_endpoint).toBe(origin + '/vault/oauth/revoke');
     const metadata = await remote.request.get(origin + '/.well-known/oauth-protected-resource/vault/api/usage-mcp');
     expect((await metadata.json()).resource).toBe(resource);
     const denied = await remote.request.post(resource, { data: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} } });
@@ -57,7 +60,7 @@ test('OAuth discovery, explicit consent, token exchange through nginx and revoca
     const exchanged = await remote.request.post(origin + '/vault/oauth/token', tokenArgs);
     expect(exchanged.status()).toBe(200);
     expect(exchanged.headers()['cache-control']).toContain('no-store');
-    const credential = await exchanged.json();
+    let credential = await exchanged.json();
     expect(credential.scope).toBe('usage:write');
     expect(credential.expires_in).toBeGreaterThan(0); expect(credential.expires_in).toBeLessThanOrEqual(900);
     expect((await remote.request.post(origin + '/vault/oauth/token', tokenArgs)).status()).toBe(400);
@@ -66,6 +69,17 @@ test('OAuth discovery, explicit consent, token exchange through nginx and revoca
     const check = await call('surstor_check_connection');
     expect(check.status()).toBe(200); expect((await check.json()).result.isError).toBe(false);
     expect((await call('surstor_list')).status()).toBe(403);
+    const oldAccess = credential.access_token;
+    const renew = await remote.request.post(origin + '/vault/oauth/token', { headers: tokenArgs.headers,
+      form: { grant_type: 'refresh_token', refresh_token: credential.refresh_token, resource } });
+    expect(renew.status()).toBe(200);
+    const replacement = await renew.json();
+    expect(replacement.refresh_token).not.toBe(credential.refresh_token);
+    expect(replacement.access_token).not.toBe(oldAccess);
+    credential = replacement;
+    expect((await call('surstor_check_connection')).status()).toBe(200);
+    expect((await remote.request.post(resource, { headers: { Authorization: 'Bearer ' + oldAccess },
+      data: { jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} } })).status()).toBe(401);
     await page.goto(origin + '/vault/');
     await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Unlock vault', exact: true }).click();
@@ -73,5 +87,10 @@ test('OAuth discovery, explicit consent, token exchange through nginx and revoca
     await page.locator('.agent-row').filter({ hasText: 'ChatGPT OAuth' }).getByRole('button', { name: 'Revoke', exact: true }).click();
     await page.getByRole('button', { name: 'Confirm revoke', exact: true }).click();
     expect((await call('surstor_check_connection')).status()).toBe(401);
+    expect((await remote.request.post(origin + '/vault/oauth/token', { headers: tokenArgs.headers,
+      form: { grant_type: 'refresh_token', refresh_token: credential.refresh_token, resource } })).status()).toBe(400);
+    // The proxy must retain Basic authentication for revocation as well as token exchange.
+    expect((await remote.request.post(origin + '/vault/oauth/revoke', { headers: tokenArgs.headers,
+      form: { token: credential.refresh_token } })).status()).toBe(200);
   } finally { await remote.close(); }
 });

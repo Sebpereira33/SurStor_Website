@@ -70,6 +70,11 @@ final class AccountCrypto {
         } finally { Arrays.fill(derived, (byte) 0); }
     }
 
+    static String oauthRefreshTag(byte[] masterKey, String payload) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(
+            hmac(masterKey, "surstor/oauth-refresh/v1:" + payload));
+    }
+
     private static byte[] hmac(byte[] key, String message) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");

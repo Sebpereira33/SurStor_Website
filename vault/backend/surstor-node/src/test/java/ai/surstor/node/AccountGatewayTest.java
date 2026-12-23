@@ -374,6 +374,17 @@ class AccountGatewayTest {
             assertEquals(200, f.request("POST", "/vault/api/usage-mcp", rpc("tools/call", Map.of("name", "surstor_check_connection", "arguments", Map.of())), bearer).status);
             assertEquals(403, f.request("POST", "/vault/api/usage-mcp", rpc("tools/call", Map.of("name", "surstor_list", "arguments", Map.of())), bearer).status);
             assertEquals(400, f.raw("POST", "/vault/oauth/token", UsageOAuthTest.encoded(form), tokenHeaders).status);
+            var renewalForm = Map.of("grant_type", "refresh_token", "refresh_token", (String) exchange.json().get("refresh_token"), "resource", resource);
+            Response renewal = f.raw("POST", "/vault/oauth/token", UsageOAuthTest.encoded(renewalForm), tokenHeaders);
+            assertEquals(200, renewal.status, renewal.body);
+            String renewed = (String) renewal.json().get("access_token");
+            assertNull(f.accounts.authenticateApiToken(token));
+            assertNotNull(f.accounts.authenticateApiToken(renewed));
+            String revocation = UsageOAuthTest.encoded(Map.of("token", (String) renewal.json().get("refresh_token")));
+            assertEquals(401, f.raw("POST", "/vault/oauth/revoke", revocation, Map.of("Content-Type", "application/x-www-form-urlencoded")).status);
+            assertEquals(200, f.raw("POST", "/vault/oauth/revoke", revocation, tokenHeaders).status);
+            assertEquals(200, f.raw("POST", "/vault/oauth/revoke", revocation, tokenHeaders).status);
+            assertNull(f.accounts.authenticateApiToken(renewed));
             assertEquals(403, f.request("GET", "/vault/api/auth/session?redirect=external", null, alice.headers()).status);
         }
     }
