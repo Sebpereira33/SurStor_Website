@@ -18,6 +18,9 @@ docker run --rm --network none -v "$volume:/data" alpine:3.22 sh -ec 'chown 1000
 docker run -d --name "$container" --read-only --cap-drop ALL --security-opt no-new-privileges \
   --tmpfs /tmp:rw,exec,nosuid,size=256m --memory 3g -p 127.0.0.1:18081:8080 \
   -v "$volume:/data" -e "SURSTOR_MASTER_KEY_B64=$key" \
+  -e SURSTOR_OAUTH_CLIENT_ID=surstor-chatgpt-test \
+  -e SURSTOR_OAUTH_CLIENT_SECRET=synthetic-only-oauth-secret-00000000000000 \
+  -e SURSTOR_OAUTH_REDIRECT_URIS=https://chatgpt.com/connector/oauth/surstor-test \
   -e SURSTOR_PUBLIC_ORIGIN=http://127.0.0.1:18081 surstor-private-dashboard:pilot >/dev/null
 unset key
 wait_for_gateway() {

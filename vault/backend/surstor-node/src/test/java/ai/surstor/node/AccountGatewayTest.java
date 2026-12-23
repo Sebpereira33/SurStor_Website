@@ -33,6 +33,10 @@ class AccountGatewayTest {
     private final class Fixture implements AutoCloseable {
         final AccountStore accounts;
         AccountGateway gateway;
+        void enableOAuth() throws Exception {
+            gateway.close();
+            gateway = new AccountGateway(accounts, null, "127.0.0.1", 0, ORIGIN, "/vault", false, null, UsageOAuthTest.CONFIG);
+        }
         void enableAdmin(String id) throws Exception {
             gateway.close();
             gateway = new AccountGateway(accounts, null, "127.0.0.1", 0, ORIGIN, "/vault", false, id);
@@ -327,6 +331,61 @@ class AccountGatewayTest {
             String invalidProof = binary(32);
             for (int i = 0; i < 12; i++) assertEquals(401, f.request("POST", "/vault/api/auth/login", Map.of("username", "missing", "authProof", invalidProof), Map.of()).status);
             assertEquals(429, f.request("POST", "/vault/api/auth/login", Map.of("username", "missing", "authProof", invalidProof), Map.of()).status);
+        }
+    }
+
+    @Test void oauthHttpFlowRequiresConsentCsrfAndAccountBinding() throws Exception {
+        try (Fixture f = new Fixture()) {
+            assertEquals(404, f.request("GET", "/.well-known/oauth-authorization-server", null, Map.of()).status);
+            f.enableOAuth();
+            Response discovery = f.request("GET", "/.well-known/oauth-authorization-server", null, Map.of("Origin", ORIGIN));
+            assertEquals(200, discovery.status);
+            assertEquals(List.of("S256"), discovery.json().get("code_challenge_methods_supported"));
+            String resource = ORIGIN + "/vault/api/usage-mcp";
+            Response metadata = f.request("GET", "/.well-known/oauth-protected-resource/vault/api/usage-mcp", null, Map.of());
+            assertEquals(resource, metadata.json().get("resource"));
+            Response missing = f.request("POST", "/vault/api/usage-mcp", rpc("tools/list", Map.of()), Map.of());
+            assertEquals(401, missing.status); assertTrue(missing.headers.get("www-authenticate").contains("oauth-protected-resource"));
+            var params = UsageOAuthTest.authorization(); params.put("resource", resource);
+            var navigationHeaders = new LinkedHashMap<String,String>(); navigationHeaders.put("Origin", null); navigationHeaders.put("Sec-Fetch-Site", "cross-site");
+            Response begin = f.raw("GET", "/vault/oauth/authorize?" + UsageOAuthTest.encoded(params), "", navigationHeaders);
+            assertEquals(303, begin.status);
+            String id = java.net.URI.create(begin.headers.get("location")).getFragment().substring("oauth=".length());
+            Client alice = f.register("alice"); Client bob = f.register("bob");
+            assertEquals(401, f.request("POST", "/vault/api/auth/oauth/request", Map.of("requestId", id), Map.of()).status);
+            var wrongCsrf = new LinkedHashMap<>(alice.headers()); wrongCsrf.put("X-CSRF-Token", "wrong");
+            var approval = Map.of("requestId", id, "publicKey", binary(32));
+            assertEquals(403, f.request("POST", "/vault/api/auth/oauth/approve", approval, wrongCsrf).status);
+            var wrongAccount = new LinkedHashMap<>(bob.headers()); wrongAccount.put("X-SurStor-Account", alice.id);
+            assertEquals(409, f.request("POST", "/vault/api/auth/oauth/approve", approval, wrongAccount).status);
+            Response details = f.request("POST", "/vault/api/auth/oauth/request", Map.of("requestId", id), alice.headers());
+            assertEquals("usage:write", details.json().get("scope"));
+            Response consent = f.request("POST", "/vault/api/auth/oauth/approve", approval, alice.headers());
+            assertEquals(200, consent.status);
+            String code = UsageOAuth.form(java.net.URI.create((String) consent.json().get("redirectUri")).getRawQuery()).get("code");
+            var form = UsageOAuthTest.token(code); form.put("resource", resource);
+            var tokenHeaders = Map.of("Authorization", UsageOAuthTest.basic(UsageOAuthTest.SECRET), "Content-Type", "application/x-www-form-urlencoded");
+            Response exchange = f.raw("POST", "/vault/oauth/token", UsageOAuthTest.encoded(form), tokenHeaders);
+            assertEquals(200, exchange.status, exchange.body);
+            assertTrue(exchange.headers.get("cache-control").contains("no-store"));
+            String token = (String) exchange.json().get("access_token");
+            assertEquals(alice.id, f.accounts.authenticateApiToken(token).user().id());
+            var bearer = Map.of("Authorization", "Bearer " + token);
+            assertEquals(200, f.request("POST", "/vault/api/usage-mcp", rpc("tools/call", Map.of("name", "surstor_check_connection", "arguments", Map.of())), bearer).status);
+            assertEquals(403, f.request("POST", "/vault/api/usage-mcp", rpc("tools/call", Map.of("name", "surstor_list", "arguments", Map.of())), bearer).status);
+            assertEquals(400, f.raw("POST", "/vault/oauth/token", UsageOAuthTest.encoded(form), tokenHeaders).status);
+            var renewalForm = Map.of("grant_type", "refresh_token", "refresh_token", (String) exchange.json().get("refresh_token"), "resource", resource);
+            Response renewal = f.raw("POST", "/vault/oauth/token", UsageOAuthTest.encoded(renewalForm), tokenHeaders);
+            assertEquals(200, renewal.status, renewal.body);
+            String renewed = (String) renewal.json().get("access_token");
+            assertNull(f.accounts.authenticateApiToken(token));
+            assertNotNull(f.accounts.authenticateApiToken(renewed));
+            String revocation = UsageOAuthTest.encoded(Map.of("token", (String) renewal.json().get("refresh_token")));
+            assertEquals(401, f.raw("POST", "/vault/oauth/revoke", revocation, Map.of("Content-Type", "application/x-www-form-urlencoded")).status);
+            assertEquals(200, f.raw("POST", "/vault/oauth/revoke", revocation, tokenHeaders).status);
+            assertEquals(200, f.raw("POST", "/vault/oauth/revoke", revocation, tokenHeaders).status);
+            assertNull(f.accounts.authenticateApiToken(renewed));
+            assertEquals(403, f.request("GET", "/vault/api/auth/session?redirect=external", null, alice.headers()).status);
         }
     }
 
