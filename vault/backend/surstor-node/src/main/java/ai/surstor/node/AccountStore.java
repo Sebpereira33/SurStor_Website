@@ -308,6 +308,11 @@ public final class AccountStore implements AutoCloseable {
     }
 
     synchronized IssuedApiToken createApiToken(User user, String name, boolean upload, String recipient) throws IOException {
+        return createApiToken(user, name, upload, recipient, API_TOKEN_TTL);
+    }
+
+    synchronized IssuedApiToken createApiToken(User user, String name, boolean upload, String recipient, long ttl) throws IOException {
+        if (ttl <= 0 || ttl > API_TOKEN_TTL) throw new IllegalArgumentException("Invalid token lifetime");
         if (recipient != null && !upload) throw new IllegalArgumentException();
         requireOpen(); Account account = account(user);
         if (name == null || name.isBlank() || name.length() > 80 || name.chars().anyMatch(Character::isISOControl))
@@ -321,7 +326,7 @@ public final class AccountStore implements AutoCloseable {
         // v4 = legacy client. Reserve custom UUIDv8 for upload keys in the existing registry format.
         String id = UUID.randomUUID().toString();
         if (upload) id = id.substring(0, 14) + "8" + id.substring(15);
-        ApiToken info = new ApiToken(id, name.strip(), now(), now() + API_TOKEN_TTL);
+        ApiToken info = new ApiToken(id, name.strip(), now(), now() + ttl);
         next.tokens.put(upload ? AccountCrypto.uploadDigest(masterKey, token) : AccountCrypto.hashToken(token), new StoredApiToken(info, account.user.id));
         commit(next); return new IssuedApiToken(info, token);
     }

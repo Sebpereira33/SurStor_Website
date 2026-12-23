@@ -46,6 +46,7 @@ final class AccountGateway implements AutoCloseable {
     private final RateLimit writes = new RateLimit(60, 60_000, 1024);
     private final String origin, authority, base;
     private final boolean secure;
+    private final UsageOAuth oauth;
     private volatile boolean closed;
 
     AccountGateway(AccountStore accounts, TenantManager tenants, String bind, int port,
@@ -56,6 +57,11 @@ final class AccountGateway implements AutoCloseable {
 
     AccountGateway(AccountStore accounts, TenantManager tenants, String bind, int port,
             String publicOrigin, String basePath, boolean emailRegistration, String configuredAdmin) throws IOException {
+        this(accounts, tenants, bind, port, publicOrigin, basePath, emailRegistration, configuredAdmin, UsageOAuth.Config.environment());
+    }
+
+    AccountGateway(AccountStore accounts, TenantManager tenants, String bind, int port,
+            String publicOrigin, String basePath, boolean emailRegistration, String configuredAdmin, UsageOAuth.Config oauthConfig) throws IOException {
         this.emailRegistration = emailRegistration;
         adminId = configuredAdmin != null && accounts.registeredUsers().stream().anyMatch(u -> u.id().equals(configuredAdmin))
             ? configuredAdmin : null;
@@ -73,6 +79,7 @@ final class AccountGateway implements AutoCloseable {
         if (!basePath.matches("/[a-z][a-z0-9-]{0,31}")) throw new IllegalArgumentException("Invalid base path");
         this.accounts = accounts; this.tenants = tenants; origin = publicOrigin;
         authority = uri.getRawAuthority(); base = basePath;
+        oauth = oauthConfig == null ? null : new UsageOAuth(oauthConfig, origin, base);
         // Bound slow headers/bodies even if a local reverse proxy is misconfigured.
         System.setProperty("sun.net.httpserver.maxReqTime", "30");
         System.setProperty("sun.net.httpserver.maxRspTime", "120");
@@ -94,7 +101,14 @@ final class AccountGateway implements AutoCloseable {
             exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
             if (!acquired || closed) throw problem(503, "BUSY", "Service is busy; try again shortly.");
             route(exchange);
-        } catch (Problem e) { reply(exchange, e.status, Map.of("error", Map.of("code", e.code, "message", e.getMessage()))); }
+        } catch (UsageOAuth.Failure e) {
+            if (e.status == 401) exchange.getResponseHeaders().set("WWW-Authenticate", "Basic realm=\"SurStor OAuth\"");
+            reply(exchange, e.status, Map.of("error", e.error));
+        } catch (Problem e) {
+            if (e.status == 401 && oauth != null && exchange.getRequestURI().getRawPath().equals(base + "/api/usage-mcp"))
+                exchange.getResponseHeaders().set("WWW-Authenticate", oauth.challengeHeader());
+            reply(exchange, e.status, Map.of("error", Map.of("code", e.code, "message", e.getMessage())));
+        }
         catch (SecurityException e) { error(exchange, 401, "AUTH_FAILED", "Authentication failed. Check your credentials."); }
         catch (IllegalArgumentException e) { error(exchange, 422, "INVALID_REQUEST", "Request is invalid or the username is unavailable."); }
         catch (TenantManager.BusyException e) { error(exchange, 503, "BUSY", "All vault workers are busy; try again shortly."); }
@@ -108,11 +122,36 @@ final class AccountGateway implements AutoCloseable {
     private void route(HttpExchange x) throws Exception {
         String path = x.getRequestURI().getRawPath(), method = x.getRequestMethod();
         if (path.equals("/healthz") && method.equals("GET")) { reply(x, 200, Map.of("status", "ok")); return; }
-        if (x.getRequestURI().getRawQuery() != null || !authority.equals(header(x, "Host")))
+        if (!authority.equals(header(x, "Host")))
             throw problem(403, "ORIGIN_DENIED", "Request origin is not allowed.");
+        // Cross-site navigation is required only for the validated OAuth authorization endpoint.
+        // All account APIs retain their existing exact-origin and CSRF requirements.
+        if (oauth != null && path.equals(base + "/oauth/authorize") && method.equals("GET")) {
+            rate(authentication, "oauth-authorize");
+            redirect(x, oauth.begin(x.getRequestURI().getRawQuery())); return;
+        }
+        if (x.getRequestURI().getRawQuery() != null) throw problem(403, "ORIGIN_DENIED", "Request origin is not allowed.");
         String requestedOrigin = header(x, "Origin");
         if ((requestedOrigin != null && !origin.equals(requestedOrigin)) || "cross-site".equals(header(x, "Sec-Fetch-Site")))
             throw problem(403, "ORIGIN_DENIED", "Request origin is not allowed.");
+        if (oauth != null && method.equals("GET") && (path.equals("/.well-known/oauth-protected-resource")
+                || path.equals("/.well-known/oauth-protected-resource" + base + "/api/usage-mcp"))) {
+            reply(x, 200, oauth.resourceMetadata()); return;
+        }
+        if (oauth != null && method.equals("GET") && path.equals("/.well-known/oauth-authorization-server")) {
+            reply(x, 200, oauth.serverMetadata()); return;
+        }
+        if (oauth != null && path.equals(base + "/oauth/token")) {
+            if (!method.equals("POST")) throw problem(405, "METHOD_NOT_ALLOWED", "Use POST.");
+            if (cookie(x) != null) throw new UsageOAuth.Failure(400, "invalid_request");
+            rate(authentication, "oauth-token");
+            String type = header(x, "Content-Type");
+            if (type == null || !type.toLowerCase(Locale.ROOT).matches("application/x-www-form-urlencoded(?:;\\s*charset=utf-8)?")
+                    || header(x, "Content-Encoding") != null) throw new UsageOAuth.Failure(400, "invalid_request");
+            byte[] body = x.getRequestBody().readNBytes(16_385);
+            if (body.length > 16_384) throw new UsageOAuth.Failure(400, "invalid_request");
+            reply(x, 200, oauth.exchange(header(x, "Authorization"), new String(body, StandardCharsets.UTF_8), accounts)); return;
+        }
         if (path.equals(base + "/mcp")) { mcp(x, false); return; }
         if (path.equals(base + "/api/usage-mcp")) { mcp(x, true); return; }
         if (!path.startsWith(base + "/api/auth/")) throw problem(404, "NOT_FOUND", "Route not found.");
@@ -134,6 +173,17 @@ final class AccountGateway implements AutoCloseable {
         }
         if (!method.equals("POST")) throw problem(404, "NOT_FOUND", "Route not found.");
         switch (route) {
+            case "/oauth/request", "/oauth/approve", "/oauth/deny" -> {
+                if (oauth == null) throw problem(404, "NOT_FOUND", "Route not found.");
+                requireBound(x, auth, true);
+                rate(writes, auth.user().id());
+                if (route.equals("/oauth/approve")) exact(body, "requestId", "publicKey");
+                else exact(body, "requestId");
+                String id = string(body, "requestId");
+                if (route.equals("/oauth/request")) reply(x, 200, oauth.describe(id));
+                else reply(x, 200, Map.of("redirectUri", route.equals("/oauth/deny") ? oauth.deny(id)
+                    : oauth.approve(id, accounts, auth.user(), string(body, "publicKey"))));
+            }
             case "/admin/accounts", "/admin/usage" -> {
                 requireBound(x, auth, true);
                 if (!isAdmin(auth)) throw problem(403, "ADMIN_REQUIRED", "Administrator access required.");
@@ -370,6 +420,11 @@ final class AccountGateway implements AutoCloseable {
         Object total = object(JSON.jvm(JSON.toString(result))).get("total");
         if (!(total instanceof Number number) || number.longValue() < 0) throw new IllegalStateException("Invalid record count");
         return number.longValue();
+    }
+
+    private static void redirect(HttpExchange x, String location) throws IOException {
+        x.getResponseHeaders().set("Location", location);
+        x.sendResponseHeaders(303, -1);
     }
 
     private void validateArguments(String name, Map<String, Object> args, AccountStore.User user, String uploadKey) {
