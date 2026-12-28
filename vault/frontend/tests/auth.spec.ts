@@ -2,6 +2,39 @@ import { expect, test } from '@playwright/test';
 import { accountHeaders, createAuthClient, getVaultKeys, lockAuthSession, onSessionExpired, setAuthSession, type AuthSession } from '../src/auth';
 import { prepareRegistration } from '../src/vault-crypto';
 
+test('OAuth consent stays account-bound and sends only the public recipient key on explicit approval', async () => {
+  const prepared = await prepareRegistration('synthetic OAuth consent password');
+  const session: AuthSession = { user: { id: crypto.randomUUID(), username: 'oauth-user', role: 'user', createdAt: Date.now() }, csrfToken: 'oauth-csrf', sessionExpiresAt: Date.now() + 86_400_000, registrationMode: 'open', encryption: { enabled: true, mode: 'end-to-end', searchEnabled: false }, keyEnvelope: prepared.keyEnvelope };
+  const sent: { url: string; init: RequestInit }[] = [];
+  const client = createAuthClient('/vault/', async (url, init) => {
+    sent.push({ url: String(url), init: init! });
+    return Response.json(String(url).endsWith('/request') ? { clientName: 'ChatGPT', clientId: 'test-client', scope: 'usage:write' } : { redirectUri: 'https://chatgpt.com/connector/oauth/test?code=synthetic' });
+  });
+  setAuthSession(session, prepared.keys);
+  try {
+    const id = 'oq_' + 'a'.repeat(43), recipient = 'b'.repeat(43);
+    await client.oauthRequest(id);
+    expect(sent).toHaveLength(1); // Describing permissions never approves or issues a credential.
+    await client.oauthApprove(id, recipient);
+    expect(JSON.parse(String(sent[1].init.body))).toEqual({ requestId: id, publicKey: recipient });
+    await client.oauthDeny(id);
+    expect(JSON.parse(String(sent[2].init.body))).toEqual({ requestId: id });
+    for (const entry of sent) {
+      const headers = new Headers(entry.init.headers);
+      expect(headers.get('X-CSRF-Token')).toBe(session.csrfToken);
+      expect(headers.get('X-SurStor-Account')).toBe(session.user!.id);
+      expect(entry.init.credentials).toBe('same-origin');
+      expect(entry.init.redirect).toBe('error');
+      expect(String(entry.init.body)).not.toContain(prepared.authProof);
+      expect(String(entry.init.body)).not.toContain(prepared.recoveryCode);
+      expect(String(entry.init.body)).not.toContain('password');
+    }
+    lockAuthSession();
+    await expect(client.oauthApprove(id, recipient)).rejects.toThrow('Sign in');
+    expect(sent).toHaveLength(3);
+  } finally { setAuthSession(); }
+});
+
 test('sends only derived proofs and wrapped keys, binds requests, and clears in-memory keys on expiry', async () => {
   const prepared = await prepareRegistration('a synthetic auth test password');
   const session: AuthSession = { user: { id: crypto.randomUUID(), username: 'test-account', role: 'user', createdAt: Date.now() }, csrfToken: 'synthetic-csrf', sessionExpiresAt: Date.now() + 86_400_000, registrationMode: 'open', encryption: { enabled: true, mode: 'end-to-end', searchEnabled: false }, keyEnvelope: prepared.keyEnvelope };

@@ -50,6 +50,7 @@ public final class AccountStore implements AutoCloseable {
     static final int MAX_ACCOUNTS = 100;
     static final long SESSION_TTL = 24 * 60 * 60 * 1000L;
     static final long API_TOKEN_TTL = 30 * SESSION_TTL;
+    static final long OAUTH_IDLE_TTL = 30 * SESSION_TTL, OAUTH_ABSOLUTE_TTL = 90 * SESSION_TTL;
     private static final int MAX_FILE_BYTES = 16 * 1024 * 1024;
     private static final int MAX_CONFIGURED_ACCOUNTS = 1000;
     private static final int MAX_SESSIONS = MAX_CONFIGURED_ACCOUNTS * 5;
@@ -82,17 +83,27 @@ public final class AccountStore implements AutoCloseable {
         }
     }
     private record StoredSession(String id, String userId, long createdAt, long expiresAt) {}
-    private record StoredApiToken(ApiToken info, String userId) {}
+    private record StoredApiToken(ApiToken info, String userId, String grantId) {
+        StoredApiToken(ApiToken info, String userId) { this(info, userId, null); }
+    }
+    private record OAuthGrant(String id, String userId, String clientId, String resource, String recipient,
+            long createdAt, long idleExpiresAt, long absoluteExpiresAt, long generation, String refreshHash) {}
+    record OAuthTokens(String accessToken, String refreshToken, long accessExpiresAt) {
+        @Override public String toString() { return "OAuth tokens (credentials redacted)"; }
+    }
     private static final class State {
         final Map<String, Account> accounts = new HashMap<>();
         // Existing username accounts can add one login alias without changing their vault ID.
         final Map<String, String> aliases = new HashMap<>();
         final Map<String, StoredSession> sessions = new HashMap<>();
         final Map<String, StoredApiToken> tokens = new HashMap<>();
+        final Map<String, OAuthGrant> grants = new HashMap<>();
+        boolean oauthFormat;
         State copy() {
             State result = new State();
             result.accounts.putAll(accounts); result.sessions.putAll(sessions);
             result.tokens.putAll(tokens); result.aliases.putAll(aliases);
+            result.grants.putAll(grants); result.oauthFormat = oauthFormat;
             return result;
         }
     }
@@ -308,6 +319,11 @@ public final class AccountStore implements AutoCloseable {
     }
 
     synchronized IssuedApiToken createApiToken(User user, String name, boolean upload, String recipient) throws IOException {
+        return createApiToken(user, name, upload, recipient, API_TOKEN_TTL);
+    }
+
+    synchronized IssuedApiToken createApiToken(User user, String name, boolean upload, String recipient, long ttl) throws IOException {
+        if (ttl <= 0 || ttl > API_TOKEN_TTL) throw new IllegalArgumentException("Invalid token lifetime");
         if (recipient != null && !upload) throw new IllegalArgumentException();
         requireOpen(); Account account = account(user);
         if (name == null || name.isBlank() || name.length() > 80 || name.chars().anyMatch(Character::isISOControl))
@@ -321,22 +337,117 @@ public final class AccountStore implements AutoCloseable {
         // v4 = legacy client. Reserve custom UUIDv8 for upload keys in the existing registry format.
         String id = UUID.randomUUID().toString();
         if (upload) id = id.substring(0, 14) + "8" + id.substring(15);
-        ApiToken info = new ApiToken(id, name.strip(), now(), now() + API_TOKEN_TTL);
+        ApiToken info = new ApiToken(id, name.strip(), now(), now() + ttl);
         next.tokens.put(upload ? AccountCrypto.uploadDigest(masterKey, token) : AccountCrypto.hashToken(token), new StoredApiToken(info, account.user.id));
         commit(next); return new IssuedApiToken(info, token);
     }
 
     public synchronized List<ApiToken> listApiTokens(User user) {
         requireOpen(); account(user);
-        return state.tokens.values().stream().filter(t -> t.userId.equals(user.id) && t.info.expiresAt > now())
-            .map(StoredApiToken::info).sorted(Comparator.comparing(ApiToken::createdAt)).toList();
+        var personal = state.tokens.values().stream().filter(t -> t.grantId == null && t.userId.equals(user.id) && t.info.expiresAt > now())
+            .map(StoredApiToken::info);
+        var connections = state.grants.values().stream().filter(g -> g.userId.equals(user.id) && g.idleExpiresAt > now())
+            .map(g -> new ApiToken(g.id, "ChatGPT OAuth", g.createdAt, g.idleExpiresAt));
+        return java.util.stream.Stream.concat(personal, connections).sorted(Comparator.comparing(ApiToken::createdAt)).toList();
     }
 
     /** Unknown and other-account IDs are indistinguishable idempotent no-ops. */
     public synchronized void revokeApiToken(User user, String id) throws IOException {
         requireOpen(); account(user); State next = cleanCopy();
+        String grantId = next.grants.containsKey(id) && next.grants.get(id).userId.equals(user.id) ? id :
+            next.tokens.values().stream().filter(t -> t.userId.equals(user.id) && t.info.id.equals(id))
+                .map(t -> t.grantId == null ? "" : t.grantId).findFirst().orElse("");
+        if (!grantId.isEmpty()) { removeGrant(next, grantId); commit(next); return; }
         boolean changed = next.tokens.values().removeIf(t -> t.userId.equals(user.id) && t.info.id.equals(id));
         if (changed) commit(next);
+    }
+
+    /** Create a durable family only after the authorization code and PKCE have been verified. */
+    synchronized OAuthTokens createOAuthGrant(String accessToken, String clientId, String resource) throws IOException {
+        requireOpen();
+        if (authenticateApiToken(accessToken) == null || !accessToken.startsWith("ssm_")) return null;
+        State next = cleanCopy();
+        String digest = AccountCrypto.uploadDigest(masterKey, accessToken);
+        StoredApiToken token = next.tokens.get(digest);
+        if (token == null || token.grantId != null) return null;
+        // A fixed per-account cap also bounds families whose access token has expired.
+        if (next.grants.size() >= MAX_API_TOKENS || next.grants.values().stream()
+                .filter(g -> g.userId.equals(token.userId)).count() >= 16)
+            throw new IllegalArgumentException("OAuth connection limit reached");
+        String id = UUID.randomUUID().toString(); id = id.substring(0, 14) + "8" + id.substring(15);
+        String refresh = refreshToken(id, 0);
+        long created = now();
+        next.grants.put(id, new OAuthGrant(id, token.userId, clientId, resource,
+            accessToken.substring(accessToken.indexOf('.') + 1), created, created + OAUTH_IDLE_TTL,
+            created + OAUTH_ABSOLUTE_TTL, 0, AccountCrypto.hashToken(refresh)));
+        next.tokens.put(digest, new StoredApiToken(token.info, token.userId, id));
+        next.oauthFormat = true;
+        commit(next);
+        return new OAuthTokens(accessToken, refresh, token.info.expiresAt);
+    }
+
+    /** Rotation, old access retirement and replay revocation are each one durable registry transaction. */
+    synchronized OAuthTokens refreshOAuthGrant(String refresh, String clientId, String resource) throws IOException {
+        requireOpen();
+        RefreshHandle handle = refreshHandle(refresh);
+        if (handle == null) return null;
+        OAuthGrant grant = state.grants.get(handle.id);
+        if (grant == null || !grant.clientId.equals(clientId) || !grant.resource.equals(resource)) return null;
+        if (grant.idleExpiresAt <= now() || grant.absoluteExpiresAt <= now()) return null;
+        if (handle.generation > grant.generation) return null;
+        State next = cleanCopy();
+        if (handle.generation != grant.generation || !AccountCrypto.equal(grant.refreshHash, AccountCrypto.hashToken(refresh))) {
+            // The MAC was checked before looking up the family: random or modified tokens cannot revoke it.
+            removeGrant(next, grant.id); commit(next); return null;
+        }
+        if (grant.generation == Long.MAX_VALUE) { removeGrant(next, grant.id); commit(next); return null; }
+        String replacement = refreshToken(grant.id, grant.generation + 1);
+        long issued = now(), idle = Math.min(issued + OAUTH_IDLE_TTL, grant.absoluteExpiresAt);
+        next.grants.put(grant.id, new OAuthGrant(grant.id, grant.userId, grant.clientId, grant.resource,
+            grant.recipient, grant.createdAt, idle, grant.absoluteExpiresAt, grant.generation + 1,
+            AccountCrypto.hashToken(replacement)));
+        next.tokens.values().removeIf(t -> grant.id.equals(t.grantId));
+        if (next.tokens.size() >= MAX_API_TOKENS || next.tokens.values().stream()
+                .filter(t -> t.userId.equals(grant.userId)).count() >= 32)
+            throw new IllegalArgumentException("API token limit reached");
+        String access = AccountCrypto.token("ssm_") + "." + grant.recipient;
+        String id = UUID.randomUUID().toString(); id = id.substring(0, 14) + "8" + id.substring(15);
+        long expiry = Math.min(issued + UsageOAuth.ACCESS_TTL, idle);
+        next.tokens.put(AccountCrypto.uploadDigest(masterKey, access), new StoredApiToken(
+            new ApiToken(id, "ChatGPT OAuth", issued, expiry), grant.userId, grant.id));
+        commit(next);
+        return new OAuthTokens(access, replacement, expiry);
+    }
+
+    synchronized void revokeOAuthCredential(String token, String clientId, String resource) throws IOException {
+        requireOpen();
+        RefreshHandle handle = refreshHandle(token);
+        String id = handle == null ? null : handle.id;
+        if (id == null && token != null && token.matches("ssm_[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{43}")) {
+            StoredApiToken access = state.tokens.get(AccountCrypto.uploadDigest(masterKey, token));
+            if (access != null) id = access.grantId;
+        }
+        OAuthGrant grant = id == null ? null : state.grants.get(id);
+        if (grant == null || !grant.clientId.equals(clientId) || !grant.resource.equals(resource)) return;
+        State next = cleanCopy(); removeGrant(next, id); commit(next);
+    }
+
+    private static void removeGrant(State next, String id) {
+        next.grants.remove(id); next.tokens.values().removeIf(t -> id.equals(t.grantId));
+    }
+    private record RefreshHandle(String id, long generation) {}
+    private String refreshToken(String id, long generation) {
+        String payload = "ssr_" + id + "." + generation + "." + AccountCrypto.token("");
+        return payload + "." + AccountCrypto.oauthRefreshTag(masterKey, payload);
+    }
+    private RefreshHandle refreshHandle(String token) {
+        if (token == null || token.length() > 256 || !token.matches(
+                "ssr_[0-9a-f-]{36}\\.(0|[1-9][0-9]{0,18})\\.[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{43}")) return null;
+        int split = token.lastIndexOf('.');
+        if (!AccountCrypto.equal(token.substring(split + 1), AccountCrypto.oauthRefreshTag(masterKey, token.substring(0, split)))) return null;
+        String[] fields = token.substring(4).split("\\.");
+        try { return new RefreshHandle(uuid(fields[0]), Long.parseLong(fields[1])); }
+        catch (IOException | NumberFormatException e) { return null; }
     }
 
     private void replaceProof(State next, Account account, String authProof, String envelope) {
@@ -345,6 +456,7 @@ public final class AccountStore implements AutoCloseable {
             account.recoverySalt, account.recoveryHash, envelope, account.key, account.seed, account.vaultAllocated));
         next.sessions.values().removeIf(s -> s.userId.equals(account.user.id));
         next.tokens.values().removeIf(t -> t.userId.equals(account.user.id));
+        next.grants.values().removeIf(g -> g.userId.equals(account.user.id));
     }
 
     private Session newSession(State next, User user) {
@@ -469,6 +581,8 @@ public final class AccountStore implements AutoCloseable {
         State next = state.copy(); long now = now();
         next.sessions.values().removeIf(s -> s.expiresAt <= now);
         next.tokens.values().removeIf(t -> t.info.expiresAt <= now);
+        next.grants.values().removeIf(g -> g.idleExpiresAt <= now || g.absoluteExpiresAt <= now);
+        next.tokens.values().removeIf(t -> t.grantId != null && !next.grants.containsKey(t.grantId));
         return next;
     }
     private void commit(State next) throws IOException {
@@ -550,7 +664,7 @@ public final class AccountStore implements AutoCloseable {
         try (DataOutputStream out = new DataOutputStream(bytes)) {
             boolean emailAccounts = !state.aliases.isEmpty() ||
                 state.accounts.values().stream().anyMatch(a -> a.user.username.contains("@"));
-            out.writeInt(emailAccounts ? 4 : 3);
+            out.writeInt(state.oauthFormat ? 5 : emailAccounts ? 4 : 3);
             out.writeInt(state.accounts.size());
             for (Account account : state.accounts.values()) {
                 User user = account.user;
@@ -570,11 +684,21 @@ public final class AccountStore implements AutoCloseable {
                 StoredApiToken token = entry.getValue();
                 out.writeUTF(entry.getKey()); out.writeUTF(token.userId); out.writeUTF(token.info.id);
                 out.writeUTF(token.info.name); out.writeLong(token.info.createdAt); out.writeLong(token.info.expiresAt);
+                if (state.oauthFormat) out.writeUTF(token.grantId == null ? "" : token.grantId);
             }
-            if (emailAccounts) {
+            if (emailAccounts || state.oauthFormat) {
                 out.writeInt(state.aliases.size());
                 for (var entry : state.aliases.entrySet()) {
                     out.writeUTF(entry.getKey()); out.writeUTF(entry.getValue());
+                }
+            }
+            if (state.oauthFormat) {
+                out.writeInt(state.grants.size());
+                for (OAuthGrant grant : state.grants.values()) {
+                    out.writeUTF(grant.id); out.writeUTF(grant.userId); out.writeUTF(grant.clientId);
+                    out.writeUTF(grant.resource); out.writeUTF(grant.recipient);
+                    out.writeLong(grant.createdAt); out.writeLong(grant.idleExpiresAt); out.writeLong(grant.absoluteExpiresAt);
+                    out.writeLong(grant.generation); out.writeUTF(grant.refreshHash);
                 }
             }
         }
@@ -586,7 +710,8 @@ public final class AccountStore implements AutoCloseable {
         State state = new State();
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
             int version = in.readInt();
-            if (version != 3 && version != 4) throw new IOException("Unsupported account database version");
+            if (version != 3 && version != 4 && version != 5) throw new IOException("Unsupported account database version");
+            state.oauthFormat = version == 5;
             for (int remaining = count(in, MAX_CONFIGURED_ACCOUNTS); remaining > 0; remaining--) {
                 String id = uuid(in.readUTF()); String name = in.readUTF();
                 if ((version == 3 && name.contains("@")) || !username(name).equals(name)) throw new IOException("Invalid account name");
@@ -608,9 +733,11 @@ public final class AccountStore implements AutoCloseable {
                 String name = in.readUTF();
                 if (name.isBlank() || name.length() > 80 || name.chars().anyMatch(Character::isISOControl)) throw new IOException("Invalid token name");
                 ApiToken info = new ApiToken(id, name, in.readLong(), in.readLong());
-                if (info.createdAt >= info.expiresAt || state.tokens.put(hash, new StoredApiToken(info, owner)) != null) throw new IOException("Invalid token");
+                String grant = version == 5 ? in.readUTF() : "";
+                if (!grant.isEmpty()) uuid(grant);
+                if (info.createdAt >= info.expiresAt || state.tokens.put(hash, new StoredApiToken(info, owner, grant.isEmpty() ? null : grant)) != null) throw new IOException("Invalid token");
             }
-            if (version == 4) {
+            if (version >= 4) {
                 for (int left = count(in, state.accounts.size()); left > 0; left--) {
                     String id = owner(state, in.readUTF()), email = in.readUTF();
                     if (!normalizeEmail(email).equals(email) || state.accounts.get(id).user.username.contains("@")
@@ -619,9 +746,35 @@ public final class AccountStore implements AutoCloseable {
                         throw new IOException("Invalid email alias");
                 }
             }
+            if (version == 5) {
+                for (int left = count(in, MAX_API_TOKENS); left > 0; left--) {
+                    String id = uuid(in.readUTF()), userId = owner(state, in.readUTF()), client = in.readUTF(), resource = in.readUTF();
+                    String recipient = in.readUTF(); binary(recipient, 32);
+                    long created = in.readLong(), idle = in.readLong(), absolute = in.readLong(), generation = in.readLong();
+                    String digest = hash(in.readUTF());
+                    if (UUID.fromString(id).version() != 8 || !client.matches("[A-Za-z0-9._-]{1,128}")
+                            || resource.length() > 4096 || !validOAuthResource(resource) || generation < 0
+                            || created < 0 || idle <= created || idle > absolute || absolute - created != OAUTH_ABSOLUTE_TTL
+                            || state.grants.put(id, new OAuthGrant(id, userId, client, resource, recipient, created, idle, absolute, generation, digest)) != null)
+                        throw new IOException("Invalid OAuth grant");
+                }
+                for (StoredApiToken token : state.tokens.values()) if (token.grantId != null) {
+                    OAuthGrant grant = state.grants.get(token.grantId);
+                    if (grant == null || !grant.userId.equals(token.userId) || !token.info.uploadOnly()
+                            || token.info.expiresAt > grant.absoluteExpiresAt)
+                        throw new IOException("Invalid OAuth access token");
+                }
+            }
             if (in.available() != 0) throw new IOException("Unexpected account data");
         }
         return state;
+    }
+    private static boolean validOAuthResource(String value) {
+        try {
+            java.net.URI uri = java.net.URI.create(value);
+            return ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme())) && uri.getHost() != null
+                && uri.getRawUserInfo() == null && uri.getRawQuery() == null && uri.getRawFragment() == null;
+        } catch (IllegalArgumentException e) { return false; }
     }
     private static int count(DataInputStream input, int maximum) throws IOException {
         int count = input.readInt();

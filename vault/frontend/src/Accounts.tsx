@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { OAuthConsent } from './OAuthConsent';
 import { ArrowRight, Check, Copy, KeyRound, Layers3, LoaderCircle, LockKeyhole, LogOut, ShieldCheck, Trash2, UserRound, X } from 'lucide-react';
 import App from './App';
 import { api } from './api';
@@ -193,6 +194,7 @@ export type WorkspaceProps = {
 };
 
 export default function VaultApp({ logo, workspace: Workspace = App }: { logo?: string; workspace?: (props: WorkspaceProps) => ReactNode } = {}) {
+  const [oauthRequest] = useState(() => /^#oauth=(oq_[A-Za-z0-9_-]{20,128})$/.exec(window.location.hash)?.[1]);
   const [session, setSession] = useState<AuthSession>();
   const [emailMode, setEmailMode] = useState(false);
   const [hasWorkspace, setHasWorkspace] = useState(false);
@@ -231,6 +233,8 @@ export default function VaultApp({ logo, workspace: Workspace = App }: { logo?: 
   if (error) return <div className="account-loading"><ErrorText>{error}</ErrorText><button className="button secondary" onClick={() => setAttempt(value => value + 1)}>Try again</button></div>;
   return <>
     {(!session?.user || expired) && <SignIn emailMode={emailMode} logo={logo} dashboard={Workspace !== App} key={`${session?.user?.id ?? 'signed-out'}`} lockedUser={expired ? session?.user ?? undefined : undefined} onAuthenticated={accept} onDiscard={() => { const revocation = auth.logout(); signOut('Signed out on this device.', revocation); }} initialNotice={notice} hasDraft={hasWorkspace && Workspace === App} />}
-    {session?.user && hasWorkspace && <div hidden={expired}><Workspace key={session.user.id} accountSession={session} authEpoch={epoch} suspended={expired} onSignedOut={signOut} /></div>}
+    {session?.user && hasWorkspace && <div hidden={expired}>{oauthRequest
+      ? <OAuthConsent key={session.user.id} requestId={oauthRequest} session={session} />
+      : <Workspace key={session.user.id} accountSession={session} authEpoch={epoch} suspended={expired} onSignedOut={signOut} />}</div>}
   </>;
 }

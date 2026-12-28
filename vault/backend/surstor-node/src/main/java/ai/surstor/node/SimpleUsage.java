@@ -42,18 +42,35 @@ final class SimpleUsage {
             "amount",Map.of("type","string","pattern",AMOUNT),
             "currency",Map.of("type","string","pattern","^[A-Z]{3}$"),
             "kind",Map.of("type","string","enum",KINDS),
-            "pricing_version",Map.of("type",List.of("string","null"),"pattern",IDENT,
+            "pricing_version",Map.of("anyOf",List.of(Map.of("type","string","pattern",IDENT),Map.of("type","null")),
                 "description","Price list identifier. Null allowed only for provider-reported costs."))));
         return fields;
     }
 
-    static List<Object> tools() {
+    static List<Object> tools(boolean oauth) {
         return List.of(
-            Map.of("name","surstor_check_connection","description","Check this upload key without writing a record.",
-                "inputSchema",Map.of("type","object","properties",Map.of(),"additionalProperties",false)),
-            Map.of("name","surstor_report_usage","description",
+            tool("surstor_check_connection", "Check SurStor connection", true, oauth,
+                "Verify the SurStor upload connection without saving usage or reading any records.",
+                Map.of("type","object","properties",Map.of(),"additionalProperties",false)),
+            tool("surstor_report_usage", "Report measured usage", false, oauth,
                 "Send one measured request to SurStor. Use a stable event UUID and time for retries. Include cache reads and writes in input_tokens. Never guess counts or include prompts, responses, paths or secrets. The server encrypts metadata before storage.",
-                "inputSchema",Map.of("type","object","required",REQUIRED,"properties",FIELDS,"additionalProperties",false)));
+                Map.of("type","object","required",REQUIRED,"properties",FIELDS,"additionalProperties",false)));
+    }
+
+    private static Map<String,Object> tool(String name, String title, boolean readOnly, boolean oauth,
+            String description, Map<String,?> schema) {
+        var tool = new LinkedHashMap<String,Object>();
+        tool.put("name", name);
+        tool.put("title", title);
+        tool.put("description", description);
+        tool.put("inputSchema", schema);
+        tool.put("annotations", Map.of("readOnlyHint", readOnly, "openWorldHint", false, "destructiveHint", false));
+        if (oauth) {
+            var schemes = List.of(Map.of("type", "oauth2", "scopes", List.of("usage:write")));
+            tool.put("securitySchemes", schemes);
+            tool.put("_meta", Map.of("securitySchemes", schemes));
+        }
+        return tool;
     }
 
     static final class Invalid extends IllegalArgumentException {

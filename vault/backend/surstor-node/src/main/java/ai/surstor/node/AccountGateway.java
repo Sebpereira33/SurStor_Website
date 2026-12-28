@@ -25,7 +25,11 @@ final class AccountGateway implements AutoCloseable {
     private static final Set<String> TOOLS = Set.of("surstor_store", "surstor_list", "surstor_retrieve",
         "surstor_sessions", "surstor_verify", "surstor_export");
     private static final Set<String> PROTOCOLS = Set.of("2025-03-26", "2025-06-18", "2025-11-25");
+    private static final String STATELESS = "2026-07-28";
+    private static final String VERSION_META = "io.modelcontextprotocol/protocolVersion";
+    private static final Map<String,String> USAGE_INFO = Map.of("name", "surstor-usage", "version", "1.0.0");
     private static final String COOKIE = "surstor_vault_session";
+    private static final boolean TRACE_MCP = Boolean.getBoolean("surstor.mcp.diagnostics");
     private final AccountStore accounts;
     private final TenantManager tenants;
     private final HttpServer server;
@@ -46,6 +50,7 @@ final class AccountGateway implements AutoCloseable {
     private final RateLimit writes = new RateLimit(60, 60_000, 1024);
     private final String origin, authority, base;
     private final boolean secure;
+    private final UsageOAuth oauth;
     private volatile boolean closed;
 
     AccountGateway(AccountStore accounts, TenantManager tenants, String bind, int port,
@@ -56,6 +61,11 @@ final class AccountGateway implements AutoCloseable {
 
     AccountGateway(AccountStore accounts, TenantManager tenants, String bind, int port,
             String publicOrigin, String basePath, boolean emailRegistration, String configuredAdmin) throws IOException {
+        this(accounts, tenants, bind, port, publicOrigin, basePath, emailRegistration, configuredAdmin, UsageOAuth.Config.environment());
+    }
+
+    AccountGateway(AccountStore accounts, TenantManager tenants, String bind, int port,
+            String publicOrigin, String basePath, boolean emailRegistration, String configuredAdmin, UsageOAuth.Config oauthConfig) throws IOException {
         this.emailRegistration = emailRegistration;
         adminId = configuredAdmin != null && accounts.registeredUsers().stream().anyMatch(u -> u.id().equals(configuredAdmin))
             ? configuredAdmin : null;
@@ -73,6 +83,7 @@ final class AccountGateway implements AutoCloseable {
         if (!basePath.matches("/[a-z][a-z0-9-]{0,31}")) throw new IllegalArgumentException("Invalid base path");
         this.accounts = accounts; this.tenants = tenants; origin = publicOrigin;
         authority = uri.getRawAuthority(); base = basePath;
+        oauth = oauthConfig == null ? null : new UsageOAuth(oauthConfig, origin, base);
         // Bound slow headers/bodies even if a local reverse proxy is misconfigured.
         System.setProperty("sun.net.httpserver.maxReqTime", "30");
         System.setProperty("sun.net.httpserver.maxRspTime", "120");
@@ -94,7 +105,14 @@ final class AccountGateway implements AutoCloseable {
             exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
             if (!acquired || closed) throw problem(503, "BUSY", "Service is busy; try again shortly.");
             route(exchange);
-        } catch (Problem e) { reply(exchange, e.status, Map.of("error", Map.of("code", e.code, "message", e.getMessage()))); }
+        } catch (UsageOAuth.Failure e) {
+            if (e.status == 401) exchange.getResponseHeaders().set("WWW-Authenticate", "Basic realm=\"SurStor OAuth\"");
+            reply(exchange, e.status, Map.of("error", e.error));
+        } catch (Problem e) {
+            if (e.status == 401 && oauth != null && exchange.getRequestURI().getRawPath().equals(base + "/api/usage-mcp"))
+                exchange.getResponseHeaders().set("WWW-Authenticate", oauth.challengeHeader());
+            reply(exchange, e.status, Map.of("error", Map.of("code", e.code, "message", e.getMessage())));
+        }
         catch (SecurityException e) { error(exchange, 401, "AUTH_FAILED", "Authentication failed. Check your credentials."); }
         catch (IllegalArgumentException e) { error(exchange, 422, "INVALID_REQUEST", "Request is invalid or the username is unavailable."); }
         catch (TenantManager.BusyException e) { error(exchange, 503, "BUSY", "All vault workers are busy; try again shortly."); }
@@ -102,17 +120,49 @@ final class AccountGateway implements AutoCloseable {
             // Exception messages may contain submitted fields. Never log them or send them back.
             System.err.println("Vault request failed (" + e.getClass().getSimpleName() + ").");
             error(exchange, 500, "REQUEST_FAILED", "Request could not be completed. Check existing records before retrying a save.");
-        } finally { if (acquired) requests.release(); exchange.close(); }
+        } finally {
+            if (acquired) requests.release();
+            if (TRACE_MCP && exchange.getRequestURI().getRawPath().equals(base + "/api/usage-mcp"))
+                System.err.println("Usage MCP status " + exchange.getResponseCode());
+            exchange.close();
+        }
     }
 
     private void route(HttpExchange x) throws Exception {
         String path = x.getRequestURI().getRawPath(), method = x.getRequestMethod();
         if (path.equals("/healthz") && method.equals("GET")) { reply(x, 200, Map.of("status", "ok")); return; }
-        if (x.getRequestURI().getRawQuery() != null || !authority.equals(header(x, "Host")))
+        if (!authority.equals(header(x, "Host")))
             throw problem(403, "ORIGIN_DENIED", "Request origin is not allowed.");
+        // Cross-site navigation is required only for the validated OAuth authorization endpoint.
+        // All account APIs retain their existing exact-origin and CSRF requirements.
+        if (oauth != null && path.equals(base + "/oauth/authorize") && method.equals("GET")) {
+            rate(authentication, "oauth-authorize");
+            redirect(x, oauth.begin(x.getRequestURI().getRawQuery())); return;
+        }
+        if (x.getRequestURI().getRawQuery() != null) throw problem(403, "ORIGIN_DENIED", "Request origin is not allowed.");
         String requestedOrigin = header(x, "Origin");
         if ((requestedOrigin != null && !origin.equals(requestedOrigin)) || "cross-site".equals(header(x, "Sec-Fetch-Site")))
             throw problem(403, "ORIGIN_DENIED", "Request origin is not allowed.");
+        if (oauth != null && method.equals("GET") && (path.equals("/.well-known/oauth-protected-resource")
+                || path.equals("/.well-known/oauth-protected-resource" + base + "/api/usage-mcp"))) {
+            reply(x, 200, oauth.resourceMetadata()); return;
+        }
+        if (oauth != null && method.equals("GET") && path.equals("/.well-known/oauth-authorization-server")) {
+            reply(x, 200, oauth.serverMetadata()); return;
+        }
+        if (oauth != null && (path.equals(base + "/oauth/token") || path.equals(base + "/oauth/revoke"))) {
+            if (!method.equals("POST")) throw problem(405, "METHOD_NOT_ALLOWED", "Use POST.");
+            if (cookie(x) != null) throw new UsageOAuth.Failure(400, "invalid_request");
+            rate(authentication, "oauth-token");
+            String type = header(x, "Content-Type");
+            if (type == null || !type.toLowerCase(Locale.ROOT).matches("application/x-www-form-urlencoded(?:;\\s*charset=utf-8)?")
+                    || header(x, "Content-Encoding") != null) throw new UsageOAuth.Failure(400, "invalid_request");
+            byte[] body = x.getRequestBody().readNBytes(16_385);
+            if (body.length > 16_384) throw new UsageOAuth.Failure(400, "invalid_request");
+            String form = new String(body, StandardCharsets.UTF_8);
+            reply(x, 200, path.endsWith("/revoke") ? oauth.revoke(header(x, "Authorization"), form, accounts)
+                : oauth.exchange(header(x, "Authorization"), form, accounts)); return;
+        }
         if (path.equals(base + "/mcp")) { mcp(x, false); return; }
         if (path.equals(base + "/api/usage-mcp")) { mcp(x, true); return; }
         if (!path.startsWith(base + "/api/auth/")) throw problem(404, "NOT_FOUND", "Route not found.");
@@ -134,6 +184,17 @@ final class AccountGateway implements AutoCloseable {
         }
         if (!method.equals("POST")) throw problem(404, "NOT_FOUND", "Route not found.");
         switch (route) {
+            case "/oauth/request", "/oauth/approve", "/oauth/deny" -> {
+                if (oauth == null) throw problem(404, "NOT_FOUND", "Route not found.");
+                requireBound(x, auth, true);
+                rate(writes, auth.user().id());
+                if (route.equals("/oauth/approve")) exact(body, "requestId", "publicKey");
+                else exact(body, "requestId");
+                String id = string(body, "requestId");
+                if (route.equals("/oauth/request")) reply(x, 200, oauth.describe(id));
+                else reply(x, 200, Map.of("redirectUri", route.equals("/oauth/deny") ? oauth.deny(id)
+                    : oauth.approve(id, accounts, auth.user(), string(body, "publicKey"))));
+            }
             case "/admin/accounts", "/admin/usage" -> {
                 requireBound(x, auth, true);
                 if (!isAdmin(auth)) throw problem(403, "ADMIN_REQUIRED", "Administrator access required.");
@@ -232,10 +293,12 @@ final class AccountGateway implements AutoCloseable {
         if (!x.getRequestMethod().equals("POST")) throw problem(405, "METHOD_NOT_ALLOWED", "Use stateless MCP POST requests.");
         AccountStore.Authenticated auth;
         String bearer = header(x, "Authorization");
-        if (simple != (bearer != null && bearer.startsWith("Bearer ssm_")))
+        // HTTP authentication scheme names are case-insensitive. The token itself is not.
+        boolean hasBearer = bearer != null && bearer.regionMatches(true, 0, "Bearer ", 0, 7);
+        if (simple != (hasBearer && bearer.startsWith("ssm_", 7)))
             throw problem(401, "AUTH_REQUIRED", "Use a key issued for this connection mode.");
         if (bearer != null) {
-            if (!bearer.startsWith("Bearer ") || cookie(x) != null)
+            if (!hasBearer || cookie(x) != null)
                 throw problem(401, "AUTH_REQUIRED", "Use one authentication method.");
             auth = accounts.authenticateApiToken(bearer.substring(7)); requireAuth(auth);
             if (simple && !auth.uploadOnly()) throw problem(401, "AUTH_REQUIRED", "Use a Simple upload key.");
@@ -248,26 +311,57 @@ final class AccountGateway implements AutoCloseable {
         Object id = body.get("id");
         if (id != null && !(id instanceof Number) && !(id instanceof String s && s.length() <= 80)) throw new IllegalArgumentException();
         String method = string(body, "method");
+        if (simple && TRACE_MCP) {
+            // Only fixed protocol labels. Never log user-controlled fields, IDs, headers or bodies.
+            System.err.println("Usage MCP method " + switch (method) {
+                case "initialize", "notifications/initialized", "ping", "tools/list", "tools/call",
+                     "server/discover", "prompts/list", "resources/list", "resources/templates/list" -> method;
+                default -> "other";
+            });
+        }
         Map<String, Object> params = body.get("params") == null ? Map.of() : object(body.get("params"));
+        Map<String, Object> transportMeta = Map.of();
         if (simple && params.containsKey("_meta")) {
             params = new HashMap<>(params);
-            object(params.remove("_meta")); // MCP transport metadata is never part of an event.
+            transportMeta = object(params.remove("_meta")); // MCP transport metadata is never part of an event.
         }
-        if (method.equals("notifications/initialized") && id == null) { reply(x, 202, null); return; }
+        String versionHeader = simple ? header(x, "MCP-Protocol-Version") : null;
+        boolean modern = simple && (STATELESS.equals(versionHeader) || STATELESS.equals(transportMeta.get(VERSION_META)));
+        if (!modern && method.equals("notifications/initialized") && id == null) { reply(x, 202, null); return; }
         if (id == null) throw new IllegalArgumentException();
+        if (modern && (!STATELESS.equals(versionHeader) || !STATELESS.equals(transportMeta.get(VERSION_META))
+                || !method.equals(header(x, "Mcp-Method"))
+                || (method.equals("tools/call") && !string(params, "name").equals(header(x, "Mcp-Name"))))) {
+            rpcError(x, id, 400, -32020, "MCP header mismatch");
+            return;
+        }
         switch (method) {
+            case "server/discover" -> {
+                if (!simple) throw problem(422, "METHOD_DENIED", "MCP method is unavailable.");
+                exact(params);
+                rpc(x, id, Map.of("resultType", "complete", "supportedVersions", List.of(STATELESS),
+                    "capabilities", Map.of("tools", Map.of()),
+                    "_meta", Map.of("io.modelcontextprotocol/serverInfo", USAGE_INFO),
+                    "ttlMs", 0, "cacheScope", "private"));
+            }
             case "initialize" -> {
                 only(params, "protocolVersion", "capabilities", "clientInfo");
                 String version = string(params, "protocolVersion");
                 rpc(x, id, Map.of("protocolVersion", PROTOCOLS.contains(version) ? version : "2025-03-26",
                     "capabilities", Map.of("tools", Map.of("listChanged", false)),
-                    "serverInfo", Map.of("name", simple ? "surstor-usage" : "surstor-encrypted-vault", "version", "1.0.0")));
+                    "serverInfo", simple ? USAGE_INFO : Map.of("name", "surstor-encrypted-vault", "version", "1.0.0")));
             }
-            case "ping" -> { exact(params); rpc(x, id, Map.of()); }
+            case "ping" -> { exact(params); rpc(x, id, modern ? Map.of("resultType", "complete") : Map.of()); }
             case "tools/list" -> {
-                exact(params);
+                if (simple) {
+                    // There is a single page. Some clients send an explicit empty first cursor.
+                    only(params, "cursor");
+                    if (params.get("cursor") != null && !"".equals(params.get("cursor")))
+                        throw new IllegalArgumentException();
+                } else exact(params);
                 var discovery = new LinkedHashMap<String,Object>();
-                discovery.put("tools", simple ? SimpleUsage.tools() : toolDefinitions(auth.uploadOnly()));
+                discovery.put("tools", simple ? SimpleUsage.tools(oauth != null) : toolDefinitions(auth.uploadOnly()));
+                if (modern) discovery.putAll(Map.of("resultType", "complete", "ttlMs", 0, "cacheScope", "private"));
                 if (!simple && adminId != null) discovery.put("_meta", Map.of("surstor.net/usageSummary", true));
                 rpc(x, id, discovery);
             }
@@ -277,7 +371,7 @@ final class AccountGateway implements AutoCloseable {
                 Map<String,Object> submitted = object(params.getOrDefault("arguments", Map.of()));
                 if (simple && requested.equals("surstor_check_connection")) {
                     exact(submitted);
-                    rpc(x, id, Map.of("content", List.of(Map.of("type","text","text","Connected. Upload only. No usage saved.")), "isError", false));
+                    toolResult(x, id, modern, Map.of("content", List.of(Map.of("type","text","text","Connected. Upload only. No usage saved.")), "isError", false));
                     return;
                 }
                 if (simple && !requested.equals("surstor_report_usage"))
@@ -300,7 +394,7 @@ final class AccountGateway implements AutoCloseable {
                     args = simple ? SimpleUsage.seal(submitted, bearer.substring(7),
                         string(object(JSON.jvm(accounts.envelope(auth.user()))), "vaultId")) : submitted;
                 } catch (SimpleUsage.Invalid e) {
-                    rpc(x, id, Map.of("content", List.of(Map.of("type","text","text",e.getMessage())), "isError",true));
+                    toolResult(x, id, modern, Map.of("content", List.of(Map.of("type","text","text",e.getMessage())), "isError",true));
                     return;
                 }
                 final UsageSummary summary = simple && adminId != null ? UsageSummary.from(submitted, true) : projection;
@@ -355,11 +449,26 @@ final class AccountGateway implements AutoCloseable {
                     if (valid.uploadOnly()) return Map.of("accepted", true, "duplicate", false);
                     return JSON.jvm(JSON.toString(value));
                 });
-                rpc(x, id, Map.of("content", List.of(Map.of("type", "text", "text", json(result))), "structuredContent", result, "isError", false));
+                toolResult(x, id, modern, Map.of("content", List.of(Map.of("type", "text", "text", json(result))), "structuredContent", result, "isError", false));
                 } finally { if (exporting) exports.release(); }
             }
-            default -> throw problem(422, "METHOD_DENIED", "MCP method is unavailable.");
+            default -> {
+                if (!simple) throw problem(422, "METHOD_DENIED", "MCP method is unavailable.");
+                rpcError(x, id, modern ? 404 : 200, -32601, "Method not found");
+            }
         }
+    }
+
+    private static void toolResult(HttpExchange x, Object id, boolean modern, Map<String,Object> result) throws IOException {
+        if (modern) {
+            result = new LinkedHashMap<>(result);
+            result.put("resultType", "complete");
+        }
+        rpc(x, id, result);
+    }
+
+    private static void rpcError(HttpExchange x, Object id, int status, int code, String message) throws IOException {
+        reply(x, status, Map.of("jsonrpc", "2.0", "id", id, "error", Map.of("code", code, "message", message)));
     }
 
     private static long artifactCount(covia.venue.Engine engine, Map<String, Object> filter) throws Exception {
@@ -370,6 +479,11 @@ final class AccountGateway implements AutoCloseable {
         Object total = object(JSON.jvm(JSON.toString(result))).get("total");
         if (!(total instanceof Number number) || number.longValue() < 0) throw new IllegalStateException("Invalid record count");
         return number.longValue();
+    }
+
+    private static void redirect(HttpExchange x, String location) throws IOException {
+        x.getResponseHeaders().set("Location", location);
+        x.sendResponseHeaders(303, -1);
     }
 
     private void validateArguments(String name, Map<String, Object> args, AccountStore.User user, String uploadKey) {

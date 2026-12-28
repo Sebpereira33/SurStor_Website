@@ -98,11 +98,16 @@ class AccountStoreTest {
             assertThrows(SecurityException.class, () -> store.requireCsrf(auth, bob.session.csrfToken()));
             assertThrows(SecurityException.class, () -> store.requireCsrf(auth, null));
             var token = store.createApiToken(user, "My test client");
+            var oauthAccess = store.createApiToken(user, "ChatGPT OAuth", true, binary(32), UsageOAuth.ACCESS_TTL);
+            var oauth = store.createOAuthGrant(oauthAccess.secret(), "chatgpt", "https://surstor.example/vault/api/usage-mcp");
             assertNull(store.authenticate(token.secret())); assertNull(store.authenticateApiToken(alice.session.token()));
             assertEquals(user, store.authenticateApiToken(token.secret()).user());
             assertThrows(SecurityException.class, () -> store.requireCsrf(store.authenticateApiToken(token.secret()), alice.session.csrfToken()));
             store.revokeApiToken(bob.session.user(), token.info().id()); assertNotNull(store.authenticateApiToken(token.secret()));
-            assertTrue(store.listApiTokens(bob.session.user()).isEmpty()); assertEquals(1, store.listApiTokens(user).size());
+            String grantId = store.listApiTokens(user).stream().filter(t -> t.name().equals("ChatGPT OAuth")).findFirst().orElseThrow().id();
+            store.revokeApiToken(bob.session.user(), grantId);
+            assertNotNull(store.authenticateApiToken(oauth.accessToken()));
+            assertTrue(store.listApiTokens(bob.session.user()).isEmpty()); assertEquals(2, store.listApiTokens(user).size());
             var storage = store.material(user.id()); var secondSession = store.login("alice", alice.proof);
             String nextProof = binary(32), updated = rewrap(alice.envelope);
             assertThrows(SecurityException.class, () -> store.changePassword(user, binary(32), nextProof, updated));
@@ -111,6 +116,8 @@ class AccountStoreTest {
             store.changePassword(user, alice.proof, nextProof, updated); assertEquals(updated, store.envelope(user));
             assertNull(store.authenticate(alice.session.token())); assertNull(store.authenticate(secondSession.token()));
             assertNull(store.authenticateApiToken(token.secret()));
+            assertNull(store.authenticateApiToken(oauth.accessToken()));
+            assertNull(store.refreshOAuthGrant(oauth.refreshToken(), "chatgpt", "https://surstor.example/vault/api/usage-mcp"));
             assertThrows(SecurityException.class, () -> store.requireCsrf(auth, alice.session.csrfToken()));
             assertThrows(SecurityException.class, () -> store.login("alice", alice.proof));
             var renewed = store.login("alice", nextProof);
@@ -126,12 +133,16 @@ class AccountStoreTest {
         try (AccountStore store = store()) {
             alice = register(store, "alice"); var material = store.material(alice.session.user().id());
             var api = store.createApiToken(alice.session.user(), "Before recovery");
+            var oauthAccess = store.createApiToken(alice.session.user(), "ChatGPT OAuth", true, binary(32), UsageOAuth.ACCESS_TTL);
+            var oauth = store.createOAuthGrant(oauthAccess.secret(), "chatgpt", "https://surstor.example/vault/api/usage-mcp");
             assertThrows(SecurityException.class, () -> store.recoveryEnvelope("alice", alice.proof));
             assertEquals(alice.envelope, store.recoveryEnvelope("alice", alice.recoveryProof)); updated = rewrap(alice.envelope);
             assertThrows(SecurityException.class, () -> store.recover("alice", binary(32), nextProof, updated));
             assertThrows(IllegalArgumentException.class, () -> store.recover("alice", alice.recoveryProof, nextProof, envelope()));
             recovered = store.recover("alice", alice.recoveryProof, nextProof, updated);
             assertNull(store.authenticate(alice.session.token())); assertNull(store.authenticateApiToken(api.secret()));
+            assertNull(store.authenticateApiToken(oauth.accessToken()));
+            assertNull(store.refreshOAuthGrant(oauth.refreshToken(), "chatgpt", "https://surstor.example/vault/api/usage-mcp"));
             assertEquals(alice.session.user(), store.authenticate(recovered.token()).user());
             assertArrayEquals(material.key(), store.material(alice.session.user().id()).key());
             assertArrayEquals(material.seed(), store.material(alice.session.user().id()).seed());
