@@ -23,6 +23,23 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 const remoteUrl = window.location.origin + '/vault/api/usage-mcp';
 const instruction = 'Run surstor_check_connection. When measured usage is available, call surstor_report_usage once per completed request. Use the same event ID and time for retries. Never estimate counts or send prompts, responses, paths or secrets. If counts are unavailable, tell me.';
 
+function ChatGPTSetup() {
+  const check = 'Run surstor_check_connection using SurStor Usage (Production).';
+  return <div className="agent-setup">
+    <h3>1. Open the private plugin</h3>
+    <p>In <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">ChatGPT Plugins</a>, select <strong>SurStor Usage (Production)</strong> and choose <strong>Connect</strong>. If you see <strong>Try in chat</strong>, skip to step 3.</p>
+    <p>This pilot requires access to the private plugin. If it’s missing, ask your workspace administrator about access. You don’t need a Simple key or a custom MCP server.</p>
+    <h3>2. Allow usage reporting</h3>
+    <p>Sign in with your existing SurStor account and unlock your Vault. If you only have a staging account, create a production account first. Check the account shown, then select <strong>Allow usage reporting</strong>.</p>
+    <p className="agent-privacy">ChatGPT can upload usage but cannot read your history or Vault. SurStor processes usage metadata on the server and encrypts it before storage.</p>
+    <h3>3. Check the connection</h3>
+    <p>Choose <strong>Try in chat</strong> and send this instruction. The check saves no usage.</p>
+    <div className="agent-line"><pre>{check}</pre><CopyButton label="Copy check" text={check}/></div>
+    <p>Connecting does not automatically log chats or count tokens. If ChatGPT has measured counts for a completed request, ask it to call <code>surstor_report_usage</code> once. Otherwise, import a usage file with real counts below. Never estimate tokens or send prompts, responses or secrets.</p>
+    <p>After a report, open <strong>Usage</strong> and select <strong>Refresh</strong>. To disconnect, find <strong>ChatGPT OAuth</strong> under Active upload keys and select <strong>Revoke</strong>.</p>
+  </div>;
+}
+
 function SimpleSetup() {
   return <div className="agent-setup">
     <h3>1. Add a remote MCP server</h3>
@@ -38,7 +55,8 @@ function SimpleSetup() {
 }
 
 export function AgentKeys() {
-  const [simple, setSimple] = useState(true);
+  const [mode, setMode] = useState<'simple' | 'chatgpt' | 'automatic'>('simple');
+  const simple = mode === 'simple';
   const [host, setHost] = useState<Host>('claude-code');
   const [name, setName] = useState('');
   const [keys, setKeys] = useState<TokenInfo[]>([]);
@@ -58,6 +76,7 @@ export function AgentKeys() {
   }, []);
   async function generate(e: FormEvent) {
     e.preventDefault();
+    if (mode === 'chatgpt') return;
     setBusy(true); setError('');
     try {
       const vault = getVaultKeys();
@@ -84,13 +103,15 @@ export function AgentKeys() {
   }
   return <section className="agent-keys">
     <h2>Connect an agent</h2>
-    <p>Connect your AI harness, the tool that runs your agent. Choose Automatic for Claude Code or Codex. SurStor can’t read chats from browser tabs.</p>
+    <p>Choose ChatGPT for the private OAuth plugin, Simple for clients that accept Bearer keys, or Automatic for Claude Code and Codex.</p>
     <div role="group" aria-label="Connection mode" className="agent-modes">
-      <button type="button" aria-pressed={simple} disabled={busy || !!issued} onClick={() => { setSimple(true); setError(''); }}>Simple<span>No install</span></button>
-      <button type="button" aria-pressed={!simple} disabled={busy || !!issued} onClick={() => { setSimple(false); setError(''); }}>Automatic<span>Local connector</span></button>
+      <button type="button" aria-pressed={simple} disabled={busy || !!issued} onClick={() => { setMode('simple'); setError(''); }}>Simple<span>Bearer key</span></button>
+      <button type="button" aria-pressed={mode === 'chatgpt'} disabled={busy || !!issued} onClick={() => { setMode('chatgpt'); setError(''); }}>ChatGPT<span>OAuth · Private pilot</span></button>
+      <button type="button" aria-pressed={mode === 'automatic'} disabled={busy || !!issued} onClick={() => { setMode('automatic'); setError(''); }}>Automatic<span>Local connector</span></button>
     </div>
+    {mode === 'chatgpt' ? <ChatGPTSetup/> : <>
     {simple ? <>
-      <p>Use a remote MCP server and an API key. Your agent must have access to real token counts and call the reporting tool. Connecting alone won’t measure usage.</p>
+      <p>Use a remote MCP server and a Bearer key. Your agent must have access to real token counts and call the reporting tool. Connecting alone won’t measure usage.</p>
       <p className="agent-privacy">Simple mode sends usage metadata over HTTPS to Softa, where the server reads and encrypts it before storage. Choose Automatic for on-device encryption.</p>
     </> : <p>Collect usage automatically in Claude Code or Codex. Other tools can report through local MCP. The connector encrypts each record on your device.</p>}
     <p>Use a separate key for each device and mode. Each key can upload for 30 days. It cannot read history or change your account.</p>
@@ -101,7 +122,6 @@ export function AgentKeys() {
       <label>Key name<input maxLength={simple ? 71 : 80} value={name} placeholder={simple ? 'Work laptop' : hosts[host] + ' · laptop'} onChange={e => setName(e.target.value)}/></label>
       <button className="button primary" disabled={busy || !!issued}><KeyRound size={16}/>Generate API key</button>
     </form>
-    {error && <p role="alert" className="usage-error">{error}</p>}
     {issued && <div className="agent-secret">
       <strong>Copy this key before leaving this page</strong>
       <p>{simple ? 'Paste it only in your agent’s authentication settings.' : 'Paste it only at the terminal prompt below.'} Keep it out of chats, URLs and source files. Select Done to switch modes.</p>
@@ -123,6 +143,8 @@ export function AgentKeys() {
       {!automatic && <p>MCP does not measure usage. Your tool must call <code>surstor_report_usage</code> with real counts from the <a href="/vault/event-contract.md">event contract</a>.</p>}
       <p>Test without saving data with <code>surstor-agent check {host}</code>. <a href="/vault/encrypted-usage.md">Setup and troubleshooting</a></p>
     </div>}
+    </>}
+    {error && <p role="alert" className="usage-error">{error}</p>}
     {keys.length > 0 && <><h3>Active upload keys</h3>{keys.map(k => <div key={k.id} className="agent-row">
       <div><strong>{k.name}</strong><small>Expires {new Date(k.expiresAt).toLocaleDateString()} · {k.id.slice(0,8)}</small></div>
       {confirm === k.id ? <><button className="text-button" onClick={() => setConfirm('')}>Cancel</button>

@@ -1,6 +1,7 @@
 # Encrypted usage reporting
 
-Create a new workspace on the dashboard and save the recovery code privately.
+Sign in to your existing workspace. If you are new to SurStor, create a workspace
+on the dashboard and save the recovery code privately.
 Use your sign-in email or existing Vault username for sign-in. The reporter's
 `--username` accepts either. Old Supabase credentials and tokens remain retired.
 
@@ -18,7 +19,29 @@ passwords and keys. Keep sensitive information out of model and tool names.
 Full records remain encrypted in your Vault. Reports already stored in the
 Vault are not read for administrator analytics.
 
-## Simple mode (no installation)
+## ChatGPT (private OAuth pilot)
+
+1. In [ChatGPT Plugins](https://chatgpt.com/plugins), open **SurStor Usage (Production)**
+   and choose **Connect**. If you see **Try in chat**, go to step 3.
+   If the private plugin is missing, ask your workspace administrator about access.
+   You can skip API key generation and custom MCP setup.
+2. Sign in to SurStor and unlock your Vault. An existing production account works.
+   Staging accounts are separate. Check the account shown and select **Allow usage reporting**.
+   If the request expires, start again from **Connect** in ChatGPT.
+3. Select **Try in chat** and ask “Run `surstor_check_connection` using SurStor Usage (Production).”
+   A successful check confirms upload access without saving a usage record.
+4. Ask ChatGPT to call `surstor_report_usage` once per completed request only when
+   it has measured token counts for that request. Open **Usage** and select **Refresh**
+   after a report. If counts are unavailable, import a supported usage file from your provider.
+   Never guess counts or include prompts, responses, paths or credentials.
+
+OAuth grants upload access only (`usage:write`). It does not collect token counts
+automatically or grant access to your Vault history. As in Simple mode, SurStor
+processes usage metadata on the server and encrypts it before storage.
+To withdraw access, open **Connect & import** and find **ChatGPT OAuth** under
+**Active upload keys**. Choose **Revoke**, then **Confirm revoke**.
+
+## Simple mode (remote MCP clients with Bearer authentication)
 
 1. In **Connect & import**, select **Simple** and generate a named API key.
 2. Add a Streamable HTTP MCP server in your tool using the URL shown there.
