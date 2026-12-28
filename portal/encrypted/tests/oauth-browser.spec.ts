@@ -12,7 +12,8 @@ test('OAuth discovery, explicit consent, token exchange through nginx and revoca
   const verifier = randomBytes(32).toString('base64url');
   const challenge = createHash('sha256').update(verifier).digest('base64url');
   const params = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirect,
-    scope: 'usage:write', resource, state: 'synthetic-state', code_challenge: challenge, code_challenge_method: 'S256' });
+    scope: 'usage:write', resource, state: 'synthetic-state', code_challenge: challenge, code_challenge_method: 'S256',
+    ui_locales: 'en-US' });
   const authorize = origin + '/vault/oauth/authorize?' + params;
   await page.route(redirect + '**', route => route.fulfill({ contentType: 'text/html', body: '<p>Synthetic OAuth callback</p>' }));
   const remote = await browser.newContext();
