@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Link } from 'react-router'
-import { ArrowUpRight, Check, Terminal, FileUp, Plug, Workflow } from 'lucide-react'
+import { ArrowUpRight, Check, Terminal, FileUp, MessageCircle, Plug, Workflow } from 'lucide-react'
 
 const options = [
   {
@@ -16,12 +16,24 @@ const options = [
     action: 'Open workspace',
   },
   {
+    id: 'chatgpt', name: 'ChatGPT', icon: MessageCircle, status: 'Private pilot · OAuth', automatic: false,
+    title: 'Connect ChatGPT to SurStor.',
+    description: 'Already have access to the private plugin? Sign in with your SurStor account. You can skip API key setup.',
+    steps: [
+      ['Open the plugin', 'In ChatGPT, open Plugins, choose SurStor Usage (Production) and select Connect. If it’s missing, ask your workspace administrator about pilot access.'],
+      ['Approve uploads', 'Sign in to SurStor, unlock your Vault and check the account shown. Select Allow usage reporting. The plugin can upload usage but cannot read your Vault.'],
+      ['Test the connection', 'Choose Try in chat and ask “Run surstor_check_connection.” This checks access without saving a usage record.'],
+    ],
+    note: 'Connecting does not track chats or count tokens. Reports require measured counts for each request. If those are unavailable, import a usage file from your provider.',
+    action: 'Open ChatGPT plugins',
+  },
+  {
     id: 'agent', name: 'Remote MCP', icon: Plug, status: 'Simple mode', automatic: false,
-    title: 'Connect an MCP client.',
-    description: 'Use Simple mode if your tool supports remote MCP and can report measured token counts. Connecting to MCP alone won’t collect usage.',
+    title: 'Connect a client that supports Bearer keys.',
+    description: 'For ChatGPT, choose the ChatGPT tab. For other remote MCP clients, use Simple mode if your tool can report measured token counts.',
     steps: [
       ['Generate an API key', 'Open Connect & import and choose Simple. Generate an upload-only key.'],
-      ['Add the server URL', 'Paste the URL and Bearer key into your agent’s remote MCP settings.'],
+      ['Add the server URL', 'Choose Streamable HTTP in your client’s MCP settings. Paste the server URL and enter the Simple key in the Bearer token field.'],
       ['Check your dashboard', 'Ask the agent to check the connection and report measured usage. Refresh your dashboard.'],
     ],
     note: 'Simple mode encrypts metadata on the server before storage. Choose Automatic for on-device encryption and local hooks in Claude Code or Codex.',
@@ -90,7 +102,9 @@ export default function HomeConnectionTabs() {
         <span className="dh-status">{selected.automatic && <Check size={14} aria-hidden="true" />}{selected.status}</span>
         <p>{selected.description}</p>
         <p>When usage reporting is enabled, administrators can see your account, activity dates, tools, models, token counts and costs.</p>
-        <Link className="dh-text-link" to="/dashboard/personal">{selected.action}<ArrowUpRight size={17} /></Link>
+        {selected.id === 'chatgpt'
+          ? <a className="dh-text-link" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">{selected.action}<ArrowUpRight size={17} /></a>
+          : <Link className="dh-text-link" to="/dashboard/personal">{selected.action}<ArrowUpRight size={17} /></Link>}
         {selected.id === 'file' && <a className="dh-contract-link" href="/downloads/event-contract.md">Read the full event contract <ArrowUpRight size={15} /></a>}
       </div>
       <div className="dh-tool-steps"><ol>{selected.steps.map(([title, description]) => <li key={title}><h4>{title}</h4><p>{description}</p></li>)}</ol><p className="dh-tool-note">{selected.note}</p></div>
