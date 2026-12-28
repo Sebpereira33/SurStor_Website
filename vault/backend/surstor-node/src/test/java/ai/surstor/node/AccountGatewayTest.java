@@ -371,6 +371,28 @@ class AccountGatewayTest {
             String token = (String) exchange.json().get("access_token");
             assertEquals(alice.id, f.accounts.authenticateApiToken(token).user().id());
             var bearer = Map.of("Authorization", "Bearer " + token);
+            String endpoint = "/vault/api/usage-mcp";
+            var client = Map.of("Authorization", "bearer " + token);
+            var meta = Map.of("progressToken", 1);
+            var init = f.request("POST", endpoint, rpc("initialize", Map.of("protocolVersion", "2025-11-25",
+                "capabilities", Map.of(), "clientInfo", Map.of("name", "test", "version", "1"), "_meta", meta)), client);
+            assertEquals(200, init.status);
+            assertEquals(202, f.request("POST", endpoint, Map.of("jsonrpc", "2.0", "method", "notifications/initialized"), client).status);
+            var listing = f.request("POST", endpoint, rpc("tools/list", Map.of("_meta", meta, "cursor", "")), client);
+            assertEquals(200, listing.status);
+            var tools = (List<?>) ((Map<?,?>) listing.json().get("result")).get("tools");
+            assertEquals(2, tools.size());
+            for (int i = 0; i < tools.size(); i++) {
+                var tool = (Map<?,?>) tools.get(i);
+                assertEquals(i == 0 ? "surstor_check_connection" : "surstor_report_usage", tool.get("name"));
+                assertEquals(i == 0, ((Map<?,?>) tool.get("annotations")).get("readOnlyHint"));
+                assertEquals(List.of(Map.of("type", "oauth2", "scopes", List.of("usage:write"))), tool.get("securitySchemes"));
+                assertEquals(tool.get("securitySchemes"), ((Map<?,?>) tool.get("_meta")).get("securitySchemes"));
+            }
+            assertFalse(SimpleUsage.tools(false).toString().contains("securitySchemes"));
+            checkStatelessDiscovery(f, client);
+            assertEquals(422, f.request("POST", endpoint, rpc("tools/list", Map.of("cursor", "unissued")), client).status);
+            assertEquals(401, f.request("POST", endpoint, rpc("tools/call", Map.of("name", "surstor_check_connection")), Map.of()).status);
             assertEquals(200, f.request("POST", "/vault/api/usage-mcp", rpc("tools/call", Map.of("name", "surstor_check_connection", "arguments", Map.of())), bearer).status);
             assertEquals(403, f.request("POST", "/vault/api/usage-mcp", rpc("tools/call", Map.of("name", "surstor_list", "arguments", Map.of())), bearer).status);
             assertEquals(400, f.raw("POST", "/vault/oauth/token", UsageOAuthTest.encoded(form), tokenHeaders).status);
@@ -387,6 +409,39 @@ class AccountGatewayTest {
             assertNull(f.accounts.authenticateApiToken(renewed));
             assertEquals(403, f.request("GET", "/vault/api/auth/session?redirect=external", null, alice.headers()).status);
         }
+    }
+
+    private void checkStatelessDiscovery(Fixture f, Map<String,String> client) throws IOException {
+        String path = "/vault/api/usage-mcp";
+        String version = "2026-07-28";
+        String name = "surstor_check_connection";
+        var headers = new LinkedHashMap<>(client);
+        headers.put("MCP-Protocol-Version", version);
+        var transport = Map.of("io.modelcontextprotocol/protocolVersion", version,
+            "io.modelcontextprotocol/clientInfo", Map.of("name", "test", "version", "1"),
+            "io.modelcontextprotocol/clientCapabilities", Map.of());
+        headers.put("Mcp-Method", "server/discover");
+        var probe = rpc("server/discover", Map.of("_meta", transport));
+        assertEquals(401, f.request("POST", path, probe, Map.of()).status);
+        var info = (Map<?,?>) f.request("POST", path, probe, headers).json().get("result");
+        assertEquals(List.of(version), info.get("supportedVersions"));
+        assertEquals("private", info.get("cacheScope"));
+        var list = rpc("tools/list", Map.of("_meta", transport));
+        assertEquals(400, f.request("POST", path, list, headers).status);
+        headers.put("Mcp-Method", "tools/list");
+        var page = (Map<?,?>) f.request("POST", path, list, headers).json().get("result");
+        assertEquals("complete", page.get("resultType"));
+        assertEquals(2, ((List<?>) page.get("tools")).size());
+        headers.put("Mcp-Method", "tools/call");
+        var check = rpc("tools/call", Map.of("_meta", transport, "name", name, "arguments", Map.of()));
+        headers.put("Mcp-Name", "surstor_report_usage");
+        assertEquals(400, f.request("POST", path, check, headers).status);
+        headers.put("Mcp-Name", name);
+        var checked = (Map<?,?>) f.request("POST", path, check, headers).json().get("result");
+        assertEquals("complete", checked.get("resultType"));
+        assertTrue(checked.get("content").toString().contains("No usage saved"));
+        var unknown = f.request("POST", path, rpc("unknown", Map.of()), client);
+        assertTrue(unknown.body.contains("-32601"));
     }
 
     private static Map<String, Object> rpc(String method, Map<String, Object> params) {

@@ -88,6 +88,20 @@ class UsageOAuthTest {
             assertNull(f.accounts.authenticateApiToken(access));
         }
     }
+    @Test void chatGptLocaleHintIsIgnoredOnlyOnAuthorization() {
+        var oauth = new UsageOAuth(CONFIG, ORIGIN, "/vault");
+        var params = authorization();
+        params.put("ui_locales", "en-US es");
+        String query = encoded(params);
+        String id = URI.create(oauth.begin(query)).getFragment().substring("oauth=".length());
+        assertEquals("usage:write", oauth.describe(id).get("scope"));
+        assertEquals(Map.of("error", "access_denied", "state", "caller-state", "iss", ORIGIN),
+            UsageOAuth.form(URI.create(oauth.deny(id)).getRawQuery()));
+        assertThrows(UsageOAuth.Failure.class, () -> oauth.begin(query + "&ui_locales=es"));
+        assertThrows(UsageOAuth.Failure.class, () -> oauth.begin(query + "&unexpected=1"));
+        params.put("redirect_uri", REDIRECT + "/extra");
+        assertThrows(UsageOAuth.Failure.class, () -> oauth.begin(encoded(params)));
+    }
     @Test void rejectsUnregisteredRedirectClientScopeAndNonS256BeforeCreatingRequest() {
         var oauth = new UsageOAuth(CONFIG, ORIGIN, "/vault");
         for (var change : Map.of("redirect_uri", REDIRECT + "/extra", "client_id", "attacker", "scope", "vault",
