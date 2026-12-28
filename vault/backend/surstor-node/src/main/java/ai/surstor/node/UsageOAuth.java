@@ -72,8 +72,9 @@ final class UsageOAuth {
     }
     synchronized String begin(String query) {
         Map<String,String> p = form(query);
+        // ChatGPT sends ui_locales as a display preference. Never persist or echo it.
         allowed(p, Set.of("client_id", "redirect_uri", "response_type", "scope", "state", "resource",
-            "code_challenge", "code_challenge_method"));
+            "code_challenge", "code_challenge_method", "ui_locales"));
         if (!config.clientId.equals(p.get("client_id")) || !config.redirects.contains(p.get("redirect_uri")))
             throw fail("invalid_request"); // Never redirect an unvalidated client or URI.
         if (!"code".equals(p.get("response_type"))) throw fail("unsupported_response_type");
