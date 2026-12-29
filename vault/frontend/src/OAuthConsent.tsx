@@ -4,7 +4,7 @@ import { uploadRecipient } from './vault-crypto';
 
 /** Consent is shown only after the account and encryption keys have been unlocked. */
 export function OAuthConsent({ requestId, session }: { requestId: string; session: AuthSession }) {
-  const [request, setRequest] = useState<{ clientName: string; clientId: string; scope: string }>();
+  const [request, setRequest] = useState<{ clientName: string; clientId: string; scope: string; loopback?: string }>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -15,6 +15,7 @@ export function OAuthConsent({ requestId, session }: { requestId: string; sessio
     }).catch(e => { if (active) setError(e instanceof Error ? e.message : 'Could not load connection request.'); });
     return () => { active = false; };
   }, [requestId]);
+  const client = request?.clientName;
   async function decide(approve: boolean) {
     if (busy || !request) return;
     setBusy(true); setError('');
@@ -24,25 +25,30 @@ export function OAuthConsent({ requestId, session }: { requestId: string; sessio
       if (keys !== getVaultKeys()) throw new Error('Your account changed. Sign in again.');
       const result = approve ? await auth.oauthApprove(requestId, publicKey) : await auth.oauthDeny(requestId);
       if (keys !== getVaultKeys()) throw new Error('Your account changed. Start the connection again.');
-      // This URL is constructed by the server from its exact registered redirect allowlist.
       const target = new URL(result.redirectUri);
-      if (target.protocol !== 'https:') throw new Error('Invalid connection redirect.');
+      if (request.loopback) {
+        // Match the exact server-validated local listener selected for this request.
+        if (client !== 'Kimi Code' || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/callback$/.test(request.loopback)
+          || !result.redirectUri.startsWith(request.loopback + '?') || target.hash
+          || target.origin + target.pathname !== request.loopback) throw new Error('Invalid connection redirect.');
+      } else if (target.protocol !== 'https:') throw new Error('Invalid connection redirect.');
       window.location.assign(target.href);
     } catch (e) { setError(e instanceof Error ? e.message : 'Connection could not be confirmed.'); setBusy(false); }
   }
-  return <main className="account-loading"><section className="account-form" aria-label="Authorize ChatGPT">
-    <h1>Connect ChatGPT to SurStor</h1>
+  return <main className="account-loading"><section className="account-form" aria-label={client ? "Authorize " + client : "Authorize connection"}>
+    <h1>{client ? "Connect " + client + " to SurStor" : "Connect to SurStor"}</h1>
     <p>Signed in as <strong>{session.user?.username}</strong>.</p>
     {request && <>
+      {request.loopback && <p><strong>Only continue if you started this sign-in in Kimi Code on this device.</strong> SurStor cannot verify the local app’s identity. Your browser will return to <code style={{overflowWrap: 'anywhere'}}>{request.loopback}</code>. Close this page if you did not start the request.</p>}
       <p>Allow {request.clientName} to submit usage metadata to this account?</p>
       <p>Reports are processed over HTTPS and encrypted before storage. This connection can check connectivity and upload reports. It cannot read your vault or change your account.</p>
-      <p>ChatGPT can renew access automatically. This connection expires after 30 days without renewal or after 90 days, whichever comes first. You can revoke it under Connect &amp; import.</p>
-      <p>Automatic usage collection is not included; measured counts must come from your tool.</p>
+      <p>{client} can renew access automatically. This connection expires after 30 days without renewal or after 90 days, whichever comes first. You can revoke it under Connect &amp; import.</p>
+      <p>Your tool supplies measured counts. Connecting does not start automatic collection.</p>
       {session.usageAnalytics && <p>Your SurStor administrator can view summaries of new usage reports.</p>}
       <button className="button primary" disabled={busy} onClick={() => void decide(true)}>Allow usage reporting</button>
       <button className="button secondary" disabled={busy} onClick={() => void decide(false)}>Cancel</button>
     </>}
-    {!request && !error && <p>Loading connection request…</p>}
-    {error && <p className="account-error" role="alert">{error} Start a new connection from ChatGPT if this request has expired.</p>}
+    {!request && !error && <p>Loading connection requestâ€¦</p>}
+    {error && <p className="account-error" role="alert">{error} Start a new connection from your app if this request has expired.</p>}
   </section></main>;
 }
