@@ -1,6 +1,6 @@
 {
   "name": "surstor-kimi",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Check SurStor access and send measured usage for one completed request on demand.",
   "homepage": "https://www.surstor.net/#connect",
   "interface": {
@@ -8,7 +8,7 @@
     "shortDescription": "Track AI usage",
     "developerName": "SurStor",
     "websiteURL": "https://www.surstor.net",
-    "longDescription": "Check access to SurStor and preview measured usage for one completed request. Upload it only when you ask. Set a dedicated SurStor Simple key for Kimi Code first. The plugin does not count tokens automatically or upload prompts or responses.",
+    "longDescription": "Check access to SurStor and preview measured usage for one completed request. Upload it only when you ask. Sign in to SurStor in your browser. No API key is required. The plugin does not count tokens automatically or upload prompts or responses.",
     "category": "DEVELOPER",
     "defaultLocale": "en-US",
     "locales": "./locales/",
@@ -32,7 +32,6 @@
   "mcpServers": {
     "surstor": {
       "url": "https://surstor-dashboard-surstor.testing.lt/vault/api/usage-mcp",
-      "bearerTokenEnvVar": "SURSTOR_KIMI_KEY",
       "enabledTools": [
         "surstor_check_connection",
         "surstor_report_usage"
