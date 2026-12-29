@@ -19,7 +19,7 @@ The skill guides installation and checks. Automatic uploads require the separate
 Follow the [key setup instructions](surstor-kimi/SETUP.md) to start Kimi Code with a Simple key in `SURSTOR_KIMI_KEY`. Then run this slash command in Kimi Code.
 
 ```text
-/plugins install https://github.com/Sebpereira33/SurStor_Website/tree/main/integrations/surstor-kimi
+/plugins install https://www.surstor.net/downloads/surstor-kimi.zip
 ```
 
 You can also download [surstor-kimi.zip](https://www.surstor.net/downloads/surstor-kimi.zip) and install the extracted folder. Run `/reload` and ask “Check my SurStor connection without uploading usage.” This integration reports one measured request only when asked. It cannot count tokens or read your history.

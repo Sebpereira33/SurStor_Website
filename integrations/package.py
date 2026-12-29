@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent
 DOWNLOADS = ROOT.parent / "public" / "downloads"
 PACKAGES = {
     "surstor-codex": ("SKILL.md",),
-    "surstor-kimi": ("SKILL.md", "SETUP.md", "kimi.plugin.json"),
+    "surstor-kimi": ("SKILL.md", "SETUP.md", "kimi.plugin.json", "locales/zh-CN.json"),
 }
 
 
@@ -32,6 +32,15 @@ def package(name, files):
         }}
         if manifest["name"] != name or manifest["mcpServers"] != expected:
             raise ValueError("Unexpected Kimi server configuration")
+        listing = manifest["interface"]
+        translation = json.loads(entries["locales/zh-CN.json"])
+        if listing["defaultLocale"] != "en-US" or listing["locales"] != "./locales/":
+            raise ValueError("Unexpected Kimi locale configuration")
+        for copy in (listing, translation):
+            if not copy["tryPrompts"] or len(copy["shortDescription"]) > 20:
+                raise ValueError("Invalid Kimi listing")
+            if set(copy["mcpOverrides"]) != set(expected) or set(copy["skillOverrides"]) != {name}:
+                raise ValueError("Kimi listing does not match the plugin")
     out = io.BytesIO()
     with ZipFile(out, "w") as archive:
         for filename, content in entries.items():

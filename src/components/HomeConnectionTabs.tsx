@@ -8,7 +8,9 @@ function InstallPackage({ host }: { host: 'codex' | 'kimi' }) {
   const [feedback, setFeedback] = useState('')
   const name = 'surstor-' + host
   const source = integrations + '/' + name
-  const command = (host === 'codex' ? '$skill-installer install ' : '/plugins install ') + source
+  const command = host === 'codex'
+    ? '$skill-installer install ' + source
+    : '/plugins install https://www.surstor.net/downloads/surstor-kimi.zip'
   const guide = host === 'codex' ? integrations + '#codex-skill' : source.replace('/tree/', '/blob/') + '/SETUP.md'
   async function copyCommand() {
     try {
