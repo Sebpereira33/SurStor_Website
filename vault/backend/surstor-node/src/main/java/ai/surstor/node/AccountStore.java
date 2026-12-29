@@ -327,7 +327,7 @@ public final class AccountStore implements AutoCloseable {
         if (recipient != null && !upload) throw new IllegalArgumentException();
         requireOpen(); Account account = account(user);
         if (name == null || name.isBlank() || name.length() > 80 || name.chars().anyMatch(Character::isISOControl))
-            throw new IllegalArgumentException("Token name must contain 1–80 printable characters");
+            throw new IllegalArgumentException("Token name must contain 1Ã¢â‚¬â€œ80 printable characters");
         State next = cleanCopy();
         if (next.tokens.size() >= MAX_API_TOKENS || next.tokens.values().stream().filter(t -> t.userId.equals(user.id)).count() >= 32)
             throw new IllegalArgumentException("API token limit reached");
@@ -347,7 +347,7 @@ public final class AccountStore implements AutoCloseable {
         var personal = state.tokens.values().stream().filter(t -> t.grantId == null && t.userId.equals(user.id) && t.info.expiresAt > now())
             .map(StoredApiToken::info);
         var connections = state.grants.values().stream().filter(g -> g.userId.equals(user.id) && g.idleExpiresAt > now())
-            .map(g -> new ApiToken(g.id, "ChatGPT OAuth", g.createdAt, g.idleExpiresAt));
+            .map(g -> new ApiToken(g.id, UsageOAuth.label(g.clientId), g.createdAt, g.idleExpiresAt));
         return java.util.stream.Stream.concat(personal, connections).sorted(Comparator.comparing(ApiToken::createdAt)).toList();
     }
 
@@ -360,6 +360,11 @@ public final class AccountStore implements AutoCloseable {
         if (!grantId.isEmpty()) { removeGrant(next, grantId); commit(next); return; }
         boolean changed = next.tokens.values().removeIf(t -> t.userId.equals(user.id) && t.info.id.equals(id));
         if (changed) commit(next);
+    }
+
+    synchronized String nativeClientTag(String resource, String nonce) {
+        requireOpen();
+        return AccountCrypto.nativeClientTag(masterKey, resource, nonce);
     }
 
     /** Create a durable family only after the authorization code and PKCE have been verified. */
@@ -414,7 +419,7 @@ public final class AccountStore implements AutoCloseable {
         String id = UUID.randomUUID().toString(); id = id.substring(0, 14) + "8" + id.substring(15);
         long expiry = Math.min(issued + UsageOAuth.ACCESS_TTL, idle);
         next.tokens.put(AccountCrypto.uploadDigest(masterKey, access), new StoredApiToken(
-            new ApiToken(id, "ChatGPT OAuth", issued, expiry), grant.userId, grant.id));
+            new ApiToken(id, UsageOAuth.label(grant.clientId), issued, expiry), grant.userId, grant.id));
         commit(next);
         return new OAuthTokens(access, replacement, expiry);
     }
@@ -518,7 +523,7 @@ public final class AccountStore implements AutoCloseable {
         if (username.contains("@")) return normalizeEmail(username);
         String normalized = username.toLowerCase(Locale.ROOT);
         if (!normalized.matches("[a-z0-9._-]{3,48}"))
-            throw new IllegalArgumentException("Username must be 3–48 ASCII letters, digits, dots, underscores or hyphens");
+            throw new IllegalArgumentException("Username must be 3Ã¢â‚¬â€œ48 ASCII letters, digits, dots, underscores or hyphens");
         return normalized;
     }
     private static void proof(String proof) {

@@ -137,7 +137,7 @@ final class AccountGateway implements AutoCloseable {
         // All account APIs retain their existing exact-origin and CSRF requirements.
         if (oauth != null && path.equals(base + "/oauth/authorize") && method.equals("GET")) {
             rate(authentication, "oauth-authorize");
-            redirect(x, oauth.begin(x.getRequestURI().getRawQuery())); return;
+            redirect(x, oauth.begin(x.getRequestURI().getRawQuery(), accounts)); return;
         }
         if (x.getRequestURI().getRawQuery() != null) throw problem(403, "ORIGIN_DENIED", "Request origin is not allowed.");
         String requestedOrigin = header(x, "Origin");
@@ -149,6 +149,13 @@ final class AccountGateway implements AutoCloseable {
         }
         if (oauth != null && method.equals("GET") && path.equals("/.well-known/oauth-authorization-server")) {
             reply(x, 200, oauth.serverMetadata()); return;
+        }
+        if (oauth != null && path.equals(base + "/api/oauth/register")) {
+            if (!method.equals("POST")) throw problem(405, "METHOD_NOT_ALLOWED", "Use POST.");
+            if (cookie(x) != null || header(x, "Authorization") != null)
+                throw new UsageOAuth.Failure(400, "invalid_request");
+            rate(authentication, "oauth-register");
+            reply(x, 201, oauth.register(readObject(x, 4096), accounts)); return;
         }
         if (oauth != null && (path.equals(base + "/oauth/token") || path.equals(base + "/oauth/revoke"))) {
             if (!method.equals("POST")) throw problem(405, "METHOD_NOT_ALLOWED", "Use POST.");
