@@ -1,7 +1,7 @@
 {
   "displayName": "SurStor 用量管理",
   "shortDescription": "按需记录 AI 用量",
-  "longDescription": "检查 SurStor 连接，预览单次已完成请求的实测用量。只有在你明确要求时才会上报。请先为 Kimi Code 设置专用的 SurStor Simple 密钥。插件不会自动统计用量，也不会上传提示词或回复。",
+  "longDescription": "在浏览器中登录 SurStor，无需 API 密钥。检查连接，预览单次已完成请求的实测用量。只有在你明确要求时才会上报。插件不会自动统计用量，也不会上传提示词或回复。",
   "developerName": "SurStor",
   "tryPrompts": [
     "检查我的 SurStor 连接，不要上传用量。",

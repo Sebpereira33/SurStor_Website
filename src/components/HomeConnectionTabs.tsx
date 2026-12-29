@@ -45,15 +45,15 @@ const options = [
     action: 'Open workspace',
   },
   {
-    id: 'kimi', name: 'Kimi Code', icon: Terminal, status: 'Plugin · Preview', automatic: false,
-    title: 'Report usage from Kimi Code.',
-    description: 'Check access or report one measured request at a time. Set your key before installing the plugin.',
+    id: 'kimi', name: 'Kimi Code', icon: Terminal, status: 'Plugin · OAuth', automatic: false,
+    title: 'Connect Kimi Code to SurStor.',
+    description: 'Sign in or create your SurStor account in the browser. No API key required.',
     steps: [
-      ['Create a Simple key', 'Open Connect & import, select Simple and generate an upload-only key for Kimi Code.'],
-      ['Start Kimi Code', 'Use the setup guide to set SURSTOR_KIMI_KEY privately and start Kimi Code. Run the install command in Kimi Code, then run /reload.'],
-      ['Check access', 'Ask “Check my SurStor connection without saving usage.” If you have measured counts for one request, ask to report it and refresh Usage.'],
+      ['Install the plugin', 'Run the install command in Kimi Code and review the plugin. Run /reload, then /mcp-config login plugin-surstor-kimi:surstor.'],
+      ['Sign in to SurStor', 'Approve authentication in Kimi. In the browser on this computer, sign in or create an account. Confirm your username and select Allow usage reporting.'],
+      ['Check access', 'Ask "Check my SurStor connection without saving usage." To log one measured request, ask Kimi to report it and refresh Usage.'],
     ],
-    note: 'The plugin sends reports on request and cannot measure tokens itself. SurStor encrypts usage on the server. Keep the key out of chat and source files.',
+    note: 'Uploads require measured counts and your request. SurStor encrypts reports on the server. Revoke access under Connect & import at any time.',
     action: 'Open workspace',
   },
   {

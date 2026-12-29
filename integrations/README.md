@@ -1,6 +1,6 @@
 # SurStor for Codex and Kimi Code
 
-These packages are available directly from this repository. They are independent of the private ChatGPT pilot. Sign in to [SurStor](https://www.surstor.net/dashboard/personal) to create a dedicated upload key per device. Keep keys out of chats and repositories.
+These packages are available directly from this repository. They are independent of the private ChatGPT pilot. Sign in to [SurStor](https://www.surstor.net/dashboard/personal) during setup. Codex uses a dedicated upload key and Kimi Code uses browser sign-in. Keep keys out of chats and repositories.
 
 ## Codex skill
 
@@ -16,14 +16,16 @@ The skill guides installation and checks. Automatic uploads require the separate
 
 ## Kimi Code plugin
 
-Follow the [key setup instructions](surstor-kimi/SETUP.md) to start Kimi Code with a Simple key in `SURSTOR_KIMI_KEY`. Then run this slash command in Kimi Code.
+Follow the [OAuth setup guide](surstor-kimi/SETUP.md). Run these commands one at a time inside Kimi Code.
 
 ```text
 /plugins install https://www.surstor.net/downloads/surstor-kimi.zip
+/reload
+/mcp-config login plugin-surstor-kimi:surstor
 ```
 
-You can also download [surstor-kimi.zip](https://www.surstor.net/downloads/surstor-kimi.zip) and install the extracted folder. Run `/reload` and ask “Check my SurStor connection without uploading usage.” This integration reports one measured request only when asked. It cannot count tokens or read your history.
+Approve authentication and sign in or create a SurStor account in the browser on the same device. Verify the account and approve usage reporting. No API key is needed. Ask "Check my SurStor connection without saving usage." Only explicitly requested, measured usage can be reported. The plugin cannot count tokens or read your history.
 
 ## Package maintenance
 
-Run `python integrations/package.py` at the repository root after editing the source directories. Run `python integrations/package.py --check` to check both ZIPs. Test a fresh install with a dedicated key before promoting a release. Revoke that key afterward.
+Run `python integrations/package.py` at the repository root after editing the source directories. Run `python integrations/package.py --check` to check both ZIPs. Test a fresh install with a dedicated test account before promoting a release. Revoke its connection afterward.

@@ -40,6 +40,22 @@ function ChatGPTSetup() {
   </div>;
 }
 
+function KimiSetup() {
+  const installKimi = '/plugins install https://www.surstor.net/downloads/surstor-kimi.zip';
+  const login = '/mcp-config login plugin-surstor-kimi:surstor';
+  return <div className="agent-setup">
+    <h3>1. Install SurStor in Kimi Code</h3>
+    <p>Run this command in Kimi Code, review the plugin and run <code>/reload</code>.</p>
+    <div className="agent-line"><pre>{installKimi}</pre><CopyButton label="Copy install command" text={installKimi}/></div>
+    <h3>2. Sign in through your browser</h3>
+    <div className="agent-line"><pre>{login}</pre><CopyButton label="Copy login command" text={login}/></div>
+    <p>Approve authentication in Kimi Code. On the same computer, sign in to SurStor, verify your account and choose <strong>Allow usage reporting</strong>. No API key is required.</p>
+    <h3>3. Check the connection</h3>
+    <p>Ask Kimi to check your SurStor connection without saving usage. Reports require your request and measured counts. SurStor encrypts usage on the server. The plugin cannot read your Vault.</p>
+    <p>Reopen Connect &amp; import to see <strong>Kimi Code OAuth</strong> under active upload keys. Select <strong>Revoke</strong> to disconnect.</p>
+  </div>;
+}
+
 function SimpleSetup() {
   return <div className="agent-setup">
     <h3>1. Add a remote MCP server</h3>
@@ -55,7 +71,7 @@ function SimpleSetup() {
 }
 
 export function AgentKeys() {
-  const [mode, setMode] = useState<'simple' | 'chatgpt' | 'automatic'>('simple');
+  const [mode, setMode] = useState<'simple' | 'chatgpt' | 'kimi' | 'automatic'>('simple');
   const simple = mode === 'simple';
   const [host, setHost] = useState<Host>('claude-code');
   const [name, setName] = useState('');
@@ -76,7 +92,7 @@ export function AgentKeys() {
   }, []);
   async function generate(e: FormEvent) {
     e.preventDefault();
-    if (mode === 'chatgpt') return;
+    if (mode === 'chatgpt' || mode === 'kimi') return;
     setBusy(true); setError('');
     try {
       const vault = getVaultKeys();
@@ -103,13 +119,14 @@ export function AgentKeys() {
   }
   return <section className="agent-keys">
     <h2>Connect an agent</h2>
-    <p>Choose ChatGPT for the private OAuth plugin, Simple for clients that accept Bearer keys, or Automatic for Claude Code and Codex.</p>
+    <p>Choose Kimi Code or ChatGPT for browser sign-in, Simple for clients that accept Bearer keys, or Automatic for Claude Code and Codex.</p>
     <div role="group" aria-label="Connection mode" className="agent-modes">
       <button type="button" aria-pressed={simple} disabled={busy || !!issued} onClick={() => { setMode('simple'); setError(''); }}>Simple<span>Bearer key</span></button>
       <button type="button" aria-pressed={mode === 'chatgpt'} disabled={busy || !!issued} onClick={() => { setMode('chatgpt'); setError(''); }}>ChatGPT<span>OAuth · Private pilot</span></button>
+      <button type="button" aria-pressed={mode === 'kimi'} disabled={busy || !!issued} onClick={() => { setMode('kimi'); setError(''); }}>Kimi Code<span>OAuth</span></button>
       <button type="button" aria-pressed={mode === 'automatic'} disabled={busy || !!issued} onClick={() => { setMode('automatic'); setError(''); }}>Automatic<span>Local connector</span></button>
     </div>
-    {mode === 'chatgpt' ? <ChatGPTSetup/> : <>
+    {mode === 'chatgpt' ? <ChatGPTSetup/> : mode === 'kimi' ? <KimiSetup/> : <>
     {simple ? <>
       <p>Use a remote MCP server and a Bearer key. Your agent must have access to real token counts and call the reporting tool. Connecting alone won’t measure usage.</p>
       <p className="agent-privacy">Simple mode sends usage metadata over HTTPS to Softa, where the server reads and encrypts it before storage. Choose Automatic for on-device encryption.</p>
