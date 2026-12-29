@@ -27,7 +27,6 @@ def package(name, files):
         manifest = json.loads(entries["kimi.plugin.json"])
         expected = {"surstor": {
             "url": "https://surstor-dashboard-surstor.testing.lt/vault/api/usage-mcp",
-            "bearerTokenEnvVar": "SURSTOR_KIMI_KEY",
             "enabledTools": ["surstor_check_connection", "surstor_report_usage"],
         }}
         if manifest["name"] != name or manifest["mcpServers"] != expected:
