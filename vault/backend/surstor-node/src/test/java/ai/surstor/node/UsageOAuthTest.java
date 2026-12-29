@@ -53,7 +53,7 @@ class UsageOAuthTest {
                 "recovery", Map.of("iv", binary(12), "ciphertext", binary(48)));
             user = accounts.register(username, binary(32), binary(32), JSON.toString(envelope)).user();
         }
-        String begin() { return URI.create(oauth.begin(encoded(authorization()))).getFragment().substring("oauth=".length()); }
+        String begin() { return URI.create(oauth.begin(encoded(authorization()), accounts)).getFragment().substring("oauth=".length()); }
         String code() throws Exception {
             return UsageOAuth.form(URI.create(oauth.approve(begin(), accounts, user, binary(32))).getRawQuery()).get("code");
         }
@@ -93,23 +93,23 @@ class UsageOAuthTest {
         var params = authorization();
         params.put("ui_locales", "en-US es");
         String query = encoded(params);
-        String id = URI.create(oauth.begin(query)).getFragment().substring("oauth=".length());
+        String id = URI.create(oauth.begin(query, null)).getFragment().substring("oauth=".length());
         assertEquals("usage:write", oauth.describe(id).get("scope"));
         assertEquals(Map.of("error", "access_denied", "state", "caller-state", "iss", ORIGIN),
             UsageOAuth.form(URI.create(oauth.deny(id)).getRawQuery()));
-        assertThrows(UsageOAuth.Failure.class, () -> oauth.begin(query + "&ui_locales=es"));
-        assertThrows(UsageOAuth.Failure.class, () -> oauth.begin(query + "&unexpected=1"));
+        assertThrows(UsageOAuth.Failure.class, () -> oauth.begin(query + "&ui_locales=es", null));
+        assertThrows(UsageOAuth.Failure.class, () -> oauth.begin(query + "&unexpected=1", null));
         params.put("redirect_uri", REDIRECT + "/extra");
-        assertThrows(UsageOAuth.Failure.class, () -> oauth.begin(encoded(params)));
+        assertThrows(UsageOAuth.Failure.class, () -> oauth.begin(encoded(params), null));
     }
     @Test void rejectsUnregisteredRedirectClientScopeAndNonS256BeforeCreatingRequest() {
         var oauth = new UsageOAuth(CONFIG, ORIGIN, "/vault");
         for (var change : Map.of("redirect_uri", REDIRECT + "/extra", "client_id", "attacker", "scope", "vault",
                 "resource", "https://other.example/mcp", "code_challenge_method", "plain", "response_type", "token").entrySet()) {
             var p = authorization(); p.put(change.getKey(), change.getValue());
-            assertThrows(UsageOAuth.Failure.class, () -> oauth.begin(encoded(p)));
+            assertThrows(UsageOAuth.Failure.class, () -> oauth.begin(encoded(p), null));
         }
-        assertThrows(UsageOAuth.Failure.class, () -> oauth.begin(encoded(authorization()) + "&client_id=chatgpt"));
+        assertThrows(UsageOAuth.Failure.class, () -> oauth.begin(encoded(authorization()) + "&client_id=chatgpt", null));
         assertThrows(UsageOAuth.Failure.class, () -> UsageOAuth.form("client_id=%ZZ"));
     }
     @Test void badVerifierConsumesCodeAndTokenCannotBeReplayed() throws Exception {
@@ -153,8 +153,8 @@ class UsageOAuthTest {
     }
     @Test void requestQueueIsBoundedAndConfigurationFailsClosed() {
         var oauth = new UsageOAuth(CONFIG, ORIGIN, "/vault");
-        for (int i = 0; i < 256; i++) oauth.begin(encoded(authorization()));
-        assertEquals(503, assertThrows(UsageOAuth.Failure.class, () -> oauth.begin(encoded(authorization()))).status);
+        for (int i = 0; i < 256; i++) oauth.begin(encoded(authorization()), null);
+        assertEquals(503, assertThrows(UsageOAuth.Failure.class, () -> oauth.begin(encoded(authorization()), null)).status);
         assertThrows(IllegalArgumentException.class, () -> new UsageOAuth.Config("chatgpt", "short", Set.of(REDIRECT)));
         assertThrows(IllegalArgumentException.class, () -> new UsageOAuth.Config("chatgpt", SECRET, Set.of("https://chatgpt.com/callback#fragment")));
         assertFalse(CONFIG.toString().contains(SECRET));
@@ -304,6 +304,75 @@ class UsageOAuthTest {
             }
             f.restart();
             assertNotNull(f.refresh(refresh).get("refresh_token"));
+        }
+    }
+    static Map<String,Object> nativeRegistration(String uri) {
+        return new HashMap<>(Map.of("redirect_uris", List.of(uri), "token_endpoint_auth_method", "none",
+            "grant_types", List.of("authorization_code", "refresh_token"), "response_types", List.of("code"),
+            "scope", "usage:write", "client_name", "kimi-code (plugin-surstor-kimi:surstor)"));
+    }
+    @Test void nativeRegistrationRejectsNonLoopbackAndOtherProfiles() {
+        var oauth = new UsageOAuth(CONFIG, ORIGIN, "/vault");
+        for (String invalid : List.of(REDIRECT, "http://localhost:1234/callback", "http://127.0.0.1:65536/callback",
+                "http://127.0.0.1:0/callback", "http://127.0.0.1:51234/callback?url=test",
+                "http://127.0.0.1:1234@evil.example/callback", "http://127.0.0.1:1234/%63allback",
+                "http://127.0.0.1:1234/other", "http://127.0.0.1:1234/callback#fragment")) {
+            assertThrows(UsageOAuth.Failure.class, () -> oauth.register(nativeRegistration(invalid), null));
+        }
+        for (var change : Map.of("scope", "vault", "client_name", "ChatGPT", "token_endpoint_auth_method",
+                "client_secret_basic", "logo_uri", "https://example.com").entrySet()) {
+            var reg = nativeRegistration("http://127.0.0.1:12345/callback");
+            reg.put(change.getKey(), change.getValue());
+            assertThrows(UsageOAuth.Failure.class, () -> oauth.register(reg, null));
+        }
+    }
+    @Test void nativeCodeRefreshAndRevokeAreBoundToOneRegistration() throws Exception {
+        try (var f = new Fixture()) {
+            String redirect = "http://127.0.0.1:61307/callback";
+            var registration = nativeRegistration("http://127.0.0.1:45678/callback");
+            var client = f.oauth.register(registration, f.accounts);
+            assertFalse(client.containsKey("client_secret"));
+            String id = (String) client.get("client_id");
+            String other = (String) f.oauth.register(registration, f.accounts).get("client_id");
+            assertNotEquals(id, other);
+            var params = authorization();
+            params.put("client_id", id);
+            assertThrows(UsageOAuth.Failure.class, () -> f.oauth.begin(encoded(params), f.accounts));
+            params.put("redirect_uri", redirect);
+            for (var change : Map.of("client_id", "kimi.v1." + binary(32) + id.substring(51),
+                    "state", "", "code_challenge_method", "plain", "scope", "vault", "resource", ORIGIN).entrySet()) {
+                var bad = new HashMap<>(params); bad.put(change.getKey(), change.getValue());
+                assertThrows(UsageOAuth.Failure.class, () -> f.oauth.begin(encoded(bad), f.accounts));
+            }
+            String request = URI.create(f.oauth.begin(encoded(params), f.accounts)).getFragment().substring(6);
+            assertEquals(redirect, f.oauth.describe(request).get("loopback"));
+            assertEquals("Kimi Code", f.oauth.describe(request).get("clientName"));
+            var callback = URI.create(f.oauth.approve(request, f.accounts, f.user, binary(32)));
+            assertTrue(callback.toString().startsWith(redirect + "?"));
+            var body = token(UsageOAuth.form(callback.getRawQuery()).get("code"));
+            body.put("redirect_uri", redirect);
+            assertThrows(UsageOAuth.Failure.class, () -> f.oauth.exchange(basic(SECRET), encoded(body), f.accounts));
+            body.put("client_id", other);
+            assertThrows(UsageOAuth.Failure.class, () -> f.oauth.exchange(null, encoded(body), f.accounts));
+            body.put("client_id", id);
+            var issued = f.oauth.exchange(null, encoded(body), f.accounts);
+            assertThrows(UsageOAuth.Failure.class, () -> f.oauth.exchange(null, encoded(body), f.accounts));
+            String access = (String) issued.get("access_token"), refresh = (String) issued.get("refresh_token");
+            f.restart();
+            assertEquals("Kimi Code OAuth", f.accounts.listApiTokens(f.user).getFirst().name());
+            assertThrows(UsageOAuth.Failure.class, () -> f.refresh(refresh));
+            var renew = new HashMap<>(Map.of("grant_type","refresh_token", "client_id",other,
+                "refresh_token",refresh, "resource",RESOURCE));
+            assertThrows(UsageOAuth.Failure.class, () -> f.oauth.exchange(null, encoded(renew), f.accounts));
+            renew.put("client_id", id);
+            var pair = f.oauth.exchange(null, encoded(renew), f.accounts);
+            String replacement = (String) pair.get("access_token");
+            assertNull(f.accounts.authenticateApiToken(access));
+            f.oauth.revoke(null, encoded(Map.of("client_id",other, "token",replacement)), f.accounts);
+            assertNotNull(f.accounts.authenticateApiToken(replacement));
+            f.oauth.revoke(null, encoded(Map.of("client_id",id, "token",replacement)), f.accounts);
+            assertNull(f.accounts.authenticateApiToken(replacement));
+            assertTrue(f.accounts.listApiTokens(f.user).isEmpty());
         }
     }
 }
