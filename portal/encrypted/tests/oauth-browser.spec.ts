@@ -21,7 +21,7 @@ test('OAuth discovery, explicit consent, token exchange through nginx and revoca
     const discovery = await remote.request.get(origin + '/.well-known/oauth-authorization-server');
     expect(discovery.status()).toBe(200);
     const issuer = await discovery.json();
-    expect(issuer.token_endpoint_auth_methods_supported).toEqual(['client_secret_basic']);
+    expect(issuer.token_endpoint_auth_methods_supported).toEqual(['client_secret_basic', 'none']);
     expect(issuer.grant_types_supported).toEqual(['authorization_code', 'refresh_token']);
     expect(issuer.revocation_endpoint).toBe(origin + '/vault/oauth/revoke');
     const metadata = await remote.request.get(origin + '/.well-known/oauth-protected-resource/vault/api/usage-mcp');
@@ -119,6 +119,49 @@ test('OAuth discovery, explicit consent, token exchange through nginx and revoca
     expect((await call('surstor_check_connection')).status()).toBe(200);
     expect((await remote.request.post(origin + '/vault/oauth/revoke', { headers: tokenArgs.headers,
       form: { token: credential.refresh_token } })).status()).toBe(200);
+    expect((await call('surstor_check_connection')).status()).toBe(401);
+    // Native Kimi Code registration and PKCE exchange. Intercept the local
+    // callback so synthetic codes never go to a real process on the host.
+    const local = 'http://127.0.0.1:61307/callback';
+    expect(issuer.registration_endpoint).toBe(origin + '/vault/api/oauth/register');
+    const registration = { client_name: 'kimi-code (plugin-surstor-kimi:surstor)', redirect_uris: [local],
+      grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'],
+      token_endpoint_auth_method: 'none', scope: 'usage:write' };
+    expect((await remote.request.post(issuer.registration_endpoint,
+      { data: { ...registration, redirect_uris: [redirect] } })).status()).toBe(400);
+    const registered = await remote.request.post(issuer.registration_endpoint, { data: registration });
+    expect(registered.status()).toBe(201);
+    const native = await registered.json();
+    expect(native.client_secret).toBeUndefined();
+    await page.route(local + '**', route => route.fulfill({ contentType: 'text/html', body: 'Local callback' }));
+    const nativeVerifier = randomBytes(32).toString('base64url');
+    params.set('client_id', native.client_id);
+    params.set('redirect_uri', local);
+    params.set('code_challenge', createHash('sha256').update(nativeVerifier).digest('base64url'));
+    params.delete('ui_locales');
+    await page.goto(origin + '/vault/oauth/authorize?' + params);
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    await page.getByRole('button', { name: 'Unlock vault', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Connect Kimi Code to SurStor' })).toBeVisible();
+    await expect(page.getByText(local, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Allow usage reporting' }).click();
+    await page.waitForURL(local + '?**');
+    const localCode = new URL(page.url()).searchParams.get('code');
+    expect(localCode).toBeTruthy();
+    const nativeExchange = await remote.request.post(issuer.token_endpoint, { form: {
+      grant_type: 'authorization_code', code: localCode!, code_verifier: nativeVerifier,
+      redirect_uri: local, client_id: native.client_id, resource } });
+    expect(nativeExchange.status()).toBe(200);
+    credential = await nativeExchange.json();
+    expect((await call('surstor_check_connection')).status()).toBe(200);
+    expect((await call('surstor_list')).status()).toBe(403);
+    const rotation = await remote.request.post(issuer.token_endpoint, { form: {
+      grant_type: 'refresh_token', client_id: native.client_id, refresh_token: credential.refresh_token, resource } });
+    expect(rotation.status()).toBe(200);
+    credential = await rotation.json();
+    expect((await call('surstor_check_connection')).status()).toBe(200);
+    expect((await remote.request.post(issuer.revocation_endpoint, { form: {
+      client_id: native.client_id, token: credential.refresh_token } })).status()).toBe(200);
     expect((await call('surstor_check_connection')).status()).toBe(401);
   } finally { await remote.close(); }
 });
