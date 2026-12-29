@@ -1,0 +1,22 @@
+{
+  "name": "surstor-kimi",
+  "version": "1.0.0",
+  "description": "Check SurStor access and send measured usage for one completed request on demand.",
+  "homepage": "https://www.surstor.net/#connect",
+  "interface": {
+    "displayName": "SurStor Usage",
+    "shortDescription": "Check your connection and report measured Kimi Code usage.",
+    "developerName": "SurStor",
+    "websiteURL": "https://www.surstor.net"
+  },
+  "mcpServers": {
+    "surstor": {
+      "url": "https://surstor-dashboard-surstor.testing.lt/vault/api/usage-mcp",
+      "bearerTokenEnvVar": "SURSTOR_KIMI_KEY",
+      "enabledTools": [
+        "surstor_check_connection",
+        "surstor_report_usage"
+      ]
+    }
+  }
+}

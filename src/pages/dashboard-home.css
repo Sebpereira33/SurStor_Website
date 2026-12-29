@@ -38,6 +38,15 @@
   transition: background-color 150ms ease-out, color 150ms ease-out;
 }
 .dh-tool-tabs button:hover { background: #d5dfca; }
+.dh-tool-summary, .dh-tool-steps { min-width: 0; overflow-wrap: anywhere; }
+.dh-install { margin-top: 18px; font-size: 14px; }
+.dh-install code { display: block; padding: 14px; border-radius: 6px; background: #f4f5ee; border: 1px solid #b9c7b0; font-size: 13px; line-height: 1.55; user-select: all; }
+.dh-install button, .dh-install a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 600; }
+.dh-install button { border: 0; border-radius: 6px; background: var(--dh-green); color: white; padding: 10px 16px; margin: 10px 12px 0 0; cursor: pointer; }
+.dh-install button:hover { background: #123d2b; }
+.dh-install div { display: flex; gap: 18px; flex-wrap: wrap; }
+.dh-install a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.dh-install [role=status] { font-size: 13px; color: var(--dh-muted); }
 .dh-tool-tabs button[aria-selected="true"] {
   background: var(--dh-green);
   color: white;

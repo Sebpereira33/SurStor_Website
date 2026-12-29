@@ -1,14 +1,65 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Link } from 'react-router'
-import { ArrowUpRight, Check, Terminal, FileUp, MessageCircle, Plug, Workflow } from 'lucide-react'
+import { ArrowUpRight, Check, CodeXml, Copy, Download, Terminal, FileUp, MessageCircle, Plug, Workflow } from 'lucide-react'
+
+const integrations = 'https://github.com/Sebpereira33/SurStor_Website/tree/main/integrations'
+
+function InstallPackage({ host }: { host: 'codex' | 'kimi' }) {
+  const [feedback, setFeedback] = useState('')
+  const name = 'surstor-' + host
+  const source = integrations + '/' + name
+  const command = (host === 'codex' ? '$skill-installer install ' : '/plugins install ') + source
+  const guide = host === 'codex' ? integrations + '#codex-skill' : source.replace('/tree/', '/blob/') + '/SETUP.md'
+  async function copyCommand() {
+    try {
+      await navigator.clipboard.writeText(command)
+      setFeedback('Copied')
+    } catch {
+      setFeedback('Select the command above to copy it manually.')
+    }
+  }
+  return <div className="dh-install">
+    <code>{command}</code>
+    <button type="button" onClick={copyCommand}><Copy size={15} aria-hidden="true" />Copy install command</button>
+    <span role="status">{feedback}</span>
+    <div>
+      <a href={'/downloads/' + name + '.zip'} download><Download size={15} aria-hidden="true" />Download ZIP</a>
+      <a href={guide} target="_blank" rel="noopener noreferrer">Setup guide<ArrowUpRight size={15} aria-hidden="true" /></a>
+    </div>
+  </div>
+}
 
 const options = [
   {
-    id: 'hooks', name: 'Automatic', icon: Workflow, status: 'Local connector', automatic: true,
-    title: 'Claude Code or Codex',
+    id: 'codex', name: 'Codex', icon: CodeXml, status: 'Skill · Local connector', automatic: false,
+    title: 'Set up SurStor in Codex.',
+    description: 'The skill guides setup and checks your connection. The optional local connector reports measured usage after each turn.',
+    steps: [
+      ['Install the skill', 'Paste the install command into local Codex, review the source and restart Codex. You can also use the ZIP and setup guide.'],
+      ['Connect your workspace', 'Ask “Use $surstor-codex to set up SurStor.” In Connect & import, choose Automatic and Codex. Enter the new key only at the hidden terminal prompt.'],
+      ['Verify reporting', 'Restart Codex and review the hooks in /hooks. Ask the skill to check access, then run a task in a fresh session and refresh Usage.'],
+    ],
+    note: 'The connector reads local session logs, including earlier requests in the session on first use. It encrypts reports on your device. Installing the skill alone sends no usage.',
+    action: 'Open workspace',
+  },
+  {
+    id: 'kimi', name: 'Kimi Code', icon: Terminal, status: 'Plugin · Preview', automatic: false,
+    title: 'Report usage from Kimi Code.',
+    description: 'Check access or report one measured request at a time. Set your key before installing the plugin.',
+    steps: [
+      ['Create a Simple key', 'Open Connect & import, select Simple and generate an upload-only key for Kimi Code.'],
+      ['Start Kimi Code', 'Use the setup guide to set SURSTOR_KIMI_KEY privately and start Kimi Code. Run the install command in Kimi Code, then run /reload.'],
+      ['Check access', 'Ask “Check my SurStor connection without saving usage.” If you have measured counts for one request, ask to report it and refresh Usage.'],
+    ],
+    note: 'The plugin sends reports on request and cannot measure tokens itself. SurStor encrypts usage on the server. Keep the key out of chat and source files.',
+    action: 'Open workspace',
+  },
+  {
+    id: 'hooks', name: 'Claude Code', icon: Workflow, status: 'Local connector', automatic: true,
+    title: 'Connect Claude Code.',
     description: 'The local connector reads token counts from session logs after each turn and encrypts the usage report on your device.',
     steps: [
-      ['Choose your tool', 'In Connect & import, select Automatic, choose Claude Code or Codex and generate an upload-only key.'],
+      ['Choose your tool', 'In Connect & import, select Automatic, choose Claude Code and generate an upload-only key.'],
       ['Install the connector', 'Run the setup commands shown in your workspace. Paste the key at the terminal prompt, then restart your tool.'],
       ['Run one task', 'Approve the hooks if prompted. After the task finishes, open Usage and select Refresh to see the counts.'],
     ],
@@ -101,6 +152,7 @@ export default function HomeConnectionTabs() {
         <h3>{selected.title}</h3>
         <span className="dh-status">{selected.automatic && <Check size={14} aria-hidden="true" />}{selected.status}</span>
         <p>{selected.description}</p>
+        {(selected.id === 'codex' || selected.id === 'kimi') && <InstallPackage key={selected.id} host={selected.id} />}
         <p>When usage reporting is enabled, administrators can see your account, activity dates, tools, models, token counts and costs.</p>
         {selected.id === 'chatgpt'
           ? <a className="dh-text-link" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">{selected.action}<ArrowUpRight size={17} /></a>
