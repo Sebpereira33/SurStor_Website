@@ -75,6 +75,11 @@ final class AccountCrypto {
             hmac(masterKey, "surstor/oauth-refresh/v1:" + payload));
     }
 
+    static String nativeClientTag(byte[] masterKey, String resource, String nonce) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(
+            hmac(masterKey, "surstor/kimi-registration/v1:" + resource + ":" + nonce));
+    }
+
     private static byte[] hmac(byte[] key, String message) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
