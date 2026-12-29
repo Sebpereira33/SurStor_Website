@@ -1,13 +1,33 @@
 {
   "name": "surstor-kimi",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Check SurStor access and send measured usage for one completed request on demand.",
   "homepage": "https://www.surstor.net/#connect",
   "interface": {
     "displayName": "SurStor Usage",
-    "shortDescription": "Check your connection and report measured Kimi Code usage.",
+    "shortDescription": "Track AI usage",
     "developerName": "SurStor",
-    "websiteURL": "https://www.surstor.net"
+    "websiteURL": "https://www.surstor.net",
+    "longDescription": "Check access to SurStor and preview measured usage for one completed request. Upload it only when you ask. Set a dedicated SurStor Simple key for Kimi Code first. The plugin does not count tokens automatically or upload prompts or responses.",
+    "category": "DEVELOPER",
+    "defaultLocale": "en-US",
+    "locales": "./locales/",
+    "tryPrompts": [
+      "Check my SurStor connection without uploading usage.",
+      "What measurements do I need to preview usage for one request?"
+    ],
+    "skillOverrides": {
+      "surstor-kimi": {
+        "displayName": "Preview and report usage",
+        "description": "Validate one measured request and report it only when explicitly asked."
+      }
+    },
+    "mcpOverrides": {
+      "surstor": {
+        "displayName": "SurStor Usage",
+        "description": "Check upload access or send one usage record to SurStor."
+      }
+    }
   },
   "mcpServers": {
     "surstor": {

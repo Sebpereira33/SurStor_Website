@@ -5,7 +5,7 @@
 3. Inside Kimi Code run the command below. Review the plugin and accept the installation if you trust it. Run `/reload` and check `/mcp` for SurStor.
 
    ```text
-   /plugins install https://github.com/Sebpereira33/SurStor_Website/tree/main/integrations/surstor-kimi
+   /plugins install https://www.surstor.net/downloads/surstor-kimi.zip
    ```
 
    For an offline installation source, extract the downloaded ZIP and use `/plugins install <path-to-extracted-folder>` with the folder containing `kimi.plugin.json`. A network connection is required for the tools.
