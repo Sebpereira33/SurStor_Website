@@ -15,7 +15,7 @@ final class UsageOAuth {
     private static final int CAPACITY = 256;
     record Config(String clientId, String clientSecret, Set<String> redirects) {
         Config {
-            if (clientId == null || nativeId(clientId) || !clientId.matches("[A-Za-z0-9._-]{1,128}")
+            if (clientId == null || nativeId(clientId) || claudeId(clientId) || !clientId.matches("[A-Za-z0-9._-]{1,128}")
                     || clientSecret == null || !clientSecret.matches("[\\x21-\\x7e]{32,256}")
                     || redirects == null || redirects.isEmpty() || redirects.size() > 8)
                 throw new IllegalArgumentException("Invalid OAuth client configuration");
@@ -75,41 +75,76 @@ final class UsageOAuth {
             + "/api/usage-mcp\", scope=\"usage:write\"";
     }
     // Public registration never proves the identity of the local program. Only
-    // a fixed native profile is supported. No registration-supplied URLs are fetched.
+    // fixed callback profiles are supported. No registration-supplied URLs are fetched.
     private static final String KIMI_PREFIX = "kimi.v1.";
+    private static final String CLAUDE_PREFIX = "claude.v1.";
+    private static final String CLAUDE_REDIRECT = "https://claude.ai/api/mcp/auth_callback";
     static String label(String client) {
+        if (claudeId(client)) return "Claude OAuth";
         return nativeId(client) ? "Kimi Code OAuth" : "ChatGPT OAuth";
     }
     private static boolean nativeId(String id) {
-        return id != null && id.startsWith(KIMI_PREFIX)
-            && id.substring(KIMI_PREFIX.length()).matches("[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{43}");
+        return issuedId(id, KIMI_PREFIX);
+    }
+    private static boolean claudeId(String id) {
+        return issuedId(id, CLAUDE_PREFIX);
+    }
+    private static boolean issuedId(String id, String prefix) {
+        return id != null && id.startsWith(prefix)
+            && id.substring(prefix.length()).matches("[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{43}");
     }
     private static boolean loopback(String value) {
         return value != null && value.matches("http://127\\.0\\.0\\.1:[1-9][0-9]{0,4}/callback")
             && URI.create(value).getPort() <= 65535;
     }
     private boolean registered(String id, AccountStore accounts) {
-        if (accounts == null || !nativeId(id) || config.clientId.equals(id)) return false;
-        String nonce = id.substring(KIMI_PREFIX.length(), id.lastIndexOf('.'));
-        return equal(accounts.nativeClientTag(resource, nonce), id.substring(id.lastIndexOf('.') + 1));
+        boolean hosted = claudeId(id);
+        if (accounts == null || (!hosted && !nativeId(id)) || config.clientId.equals(id)) return false;
+        String nonce = id.substring(hosted ? CLAUDE_PREFIX.length() : KIMI_PREFIX.length(), id.lastIndexOf('.'));
+        return equal(registrationTag(accounts, hosted, nonce), id.substring(id.lastIndexOf('.') + 1));
+    }
+    private String registrationTag(AccountStore accounts, boolean hosted, String nonce) {
+        // Bind the callback profile to the tag and preserve existing Kimi registrations.
+        return accounts.nativeClientTag(resource, hosted ? "claude:" + nonce : nonce);
     }
     Map<String,Object> register(Map<String,Object> body, AccountStore accounts) {
         if (!(body.get("redirect_uris") instanceof List<?> redirects) || redirects.size() != 1
-                || !(redirects.get(0) instanceof String redirect) || !loopback(redirect))
+                || !(redirects.get(0) instanceof String redirect) || !(CLAUDE_REDIRECT.equals(redirect) || loopback(redirect)))
             throw fail("invalid_redirect_uri");
-        if (!Set.of("redirect_uris", "token_endpoint_auth_method", "grant_types", "response_types",
-                "client_name", "scope").containsAll(body.keySet())
-                || !"none".equals(body.get("token_endpoint_auth_method"))
-                || !List.of("authorization_code", "refresh_token").equals(body.get("grant_types"))
-                || !List.of("code").equals(body.get("response_types"))
-                || !"usage:write".equals(body.get("scope"))
-                || !(body.get("client_name") instanceof String name)
-                || !Set.of("kimi-code (plugin-surstor-kimi:surstor)", "kimi-code (surstor)").contains(name))
-            throw fail("invalid_client_metadata");
+        boolean hosted = CLAUDE_REDIRECT.equals(redirect);
+        var registration = new LinkedHashMap<String,Object>();
+        if (hosted) {
+            // Discard display metadata, including any URLs. The callback determines the profile.
+            var grants = List.of("authorization_code", "refresh_token");
+            Object requested = body.getOrDefault("grant_types", grants);
+            if (!"none".equals(body.get("token_endpoint_auth_method"))
+                    || !List.of("code").equals(body.getOrDefault("response_types", List.of("code")))
+                    || !"usage:write".equals(body.getOrDefault("scope", "usage:write"))
+                    || !(grants.equals(requested) || grants.reversed().equals(requested)
+                         || List.of("authorization_code").equals(requested)))
+                throw fail("invalid_client_metadata");
+            registration.put("client_name", "Claude");
+            registration.put("redirect_uris", List.of(CLAUDE_REDIRECT));
+            registration.put("token_endpoint_auth_method", "none");
+            registration.put("response_types", List.of("code"));
+            registration.put("grant_types", requested);
+            registration.put("scope", "usage:write");
+        } else {
+            if (!Set.of("redirect_uris", "token_endpoint_auth_method", "grant_types", "response_types",
+                    "client_name", "scope").containsAll(body.keySet())
+                    || !"none".equals(body.get("token_endpoint_auth_method"))
+                    || !List.of("authorization_code", "refresh_token").equals(body.get("grant_types"))
+                    || !List.of("code").equals(body.get("response_types"))
+                    || !"usage:write".equals(body.get("scope"))
+                    || !(body.get("client_name") instanceof String name)
+                    || !Set.of("kimi-code (plugin-surstor-kimi:surstor)", "kimi-code (surstor)").contains(name))
+                throw fail("invalid_client_metadata");
+            registration.putAll(body);
+        }
         // Unique, stateless registration survives restarts without an unbounded client table.
         String nonce = AccountCrypto.token("");
-        var registration = new LinkedHashMap<>(body);
-        registration.put("client_id", KIMI_PREFIX + nonce + "." + accounts.nativeClientTag(resource, nonce));
+        String prefix = hosted ? CLAUDE_PREFIX : KIMI_PREFIX;
+        registration.put("client_id", prefix + nonce + "." + registrationTag(accounts, hosted, nonce));
         registration.put("client_id_issued_at", now() / 1000);
         return registration;
     }
@@ -121,7 +156,9 @@ final class UsageOAuth {
         String client = p.get("client_id"), redirect = p.get("redirect_uri");
         if (config.clientId.equals(client)) {
             if (redirect == null || !config.redirects.contains(redirect)) throw fail("invalid_request");
-        } else if (!registered(client, accounts) || !loopback(redirect) || p.getOrDefault("state", "").isBlank()) {
+        } else if (!registered(client, accounts)
+                || (claudeId(client) ? !CLAUDE_REDIRECT.equals(redirect) : !loopback(redirect))
+                || p.getOrDefault("state", "").isBlank()) {
             throw fail("invalid_request");
         }
         if (!"code".equals(p.get("response_type"))) throw fail("unsupported_response_type");
@@ -140,7 +177,7 @@ final class UsageOAuth {
         Pending p = pending(id);
         if (nativeId(p.client)) return Map.of("clientName", "Kimi Code", "clientId", p.client,
             "scope", "usage:write", "loopback", p.redirect);
-        return Map.of("clientName", "ChatGPT", "clientId", p.client, "scope", "usage:write");
+        return Map.of("clientName", claudeId(p.client) ? "Claude" : "ChatGPT", "clientId", p.client, "scope", "usage:write");
     }
     synchronized String deny(String id) {
         Pending p = pending(id); requests.remove(digest(id));
