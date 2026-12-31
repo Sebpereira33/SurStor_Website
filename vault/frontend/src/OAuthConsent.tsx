@@ -32,6 +32,8 @@ export function OAuthConsent({ requestId, session }: { requestId: string; sessio
           || !result.redirectUri.startsWith(request.loopback + '?') || target.hash
           || target.origin + target.pathname !== request.loopback) throw new Error('Invalid connection redirect.');
       } else if (target.protocol !== 'https:') throw new Error('Invalid connection redirect.');
+      if (client === 'Claude' && (!result.redirectUri.startsWith('https://claude.ai/api/mcp/auth_callback?') || target.hash))
+        throw new Error('Invalid Claude callback.');
       window.location.assign(target.href);
     } catch (e) { setError(e instanceof Error ? e.message : 'Connection could not be confirmed.'); setBusy(false); }
   }
@@ -39,6 +41,7 @@ export function OAuthConsent({ requestId, session }: { requestId: string; sessio
     <h1>{client ? "Connect " + client + " to SurStor" : "Connect to SurStor"}</h1>
     <p>Signed in as <strong>{session.user?.username}</strong>.</p>
     {request && <>
+      {client === 'Claude' && <p>Continue only if you started this connection in Claude. Your browser will return to <strong>claude.ai</strong>.</p>}
       {request.loopback && <p><strong>Only continue if you started this sign-in in Kimi Code on this device.</strong> SurStor cannot verify the local app’s identity. Your browser will return to <code style={{overflowWrap: 'anywhere'}}>{request.loopback}</code>. Close this page if you did not start the request.</p>}
       <p>Allow {request.clientName} to submit usage metadata to this account?</p>
       <p>Reports are processed over HTTPS and encrypted before storage. This connection can check connectivity and upload reports. It cannot read your vault or change your account.</p>
