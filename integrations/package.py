@@ -1,4 +1,4 @@
-"""Build or check the two public downloads using only the Python standard library."""
+"""Build or check the public downloads using only the Python standard library."""
 import argparse
 import io
 import json
@@ -9,6 +9,8 @@ from zipfile import ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parent
 DOWNLOADS = ROOT.parent / "public" / "downloads"
 PACKAGES = {
+    "surstor-usage": ("SKILL.md",),
+    "surstor-claude-code": (".claude-plugin/plugin.json", "skills/setup/SKILL.md"),
     "surstor-codex": ("SKILL.md",),
     "surstor-kimi": ("SKILL.md", "SETUP.md", "kimi.plugin.json", "locales/zh-CN.json"),
 }
@@ -17,8 +19,20 @@ PACKAGES = {
 def package(name, files):
     # Only published files are eligible. Never include credentials or local config.
     entries = {f: (ROOT / name / f).read_text(encoding="utf-8") for f in files}
-    skill = entries["SKILL.md"]
-    if not re.match(r"^---\nname: " + name + r"\ndescription: [^\n]+\n---\n", skill):
+    plugin = name == "surstor-claude-code"
+    skill = entries["skills/setup/SKILL.md" if plugin else "SKILL.md"]
+    skill_name = "setup" if plugin else name
+    if plugin:
+        manifest = json.loads(entries[".claude-plugin/plugin.json"])
+        if manifest["name"] != "surstor":
+            raise ValueError("Unexpected Claude Code plugin configuration")
+    if name == "surstor-usage":
+        for required in ("https://surstor-dashboard-surstor.testing.lt/vault/api/usage-mcp",
+                         "surstor_check_connection", "surstor_report_usage"):
+            if required not in skill:
+                raise ValueError("Missing Claude connector instructions")
+    flag = r"disable-model-invocation: true\n" if plugin else ""
+    if not re.match(r"^---\nname: " + skill_name + r"\ndescription: [^\n]+\n" + flag + r"---\n", skill):
         raise ValueError(f"Invalid skill header in {name}")
     for text in entries.values():
         if re.search(r"ss[mut]_[A-Za-z0-9_-]{43}|Bearer [A-Za-z0-9_-]{20,}", text):
@@ -43,8 +57,8 @@ def package(name, files):
     out = io.BytesIO()
     with ZipFile(out, "w") as archive:
         for filename, content in entries.items():
-            # Codex installs a named directory. Kimi expects the manifest at the root.
-            path = f"{name}/{filename}" if name == "surstor-codex" else filename
+            # Skills use named directories. Plugin manifests live at the ZIP root.
+            path = f"{name}/{filename}" if name in ("surstor-codex", "surstor-usage") else filename
             info = ZipInfo(path)
             info.create_system = 3
             info.external_attr = 0o100644 << 16

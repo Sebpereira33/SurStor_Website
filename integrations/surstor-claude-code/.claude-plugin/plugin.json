@@ -1,0 +1,7 @@
+{
+  "name": "surstor",
+  "version": "1.0.0",
+  "description": "Set up, check or remove automatic Claude Code usage reporting to SurStor.",
+  "author": { "name": "SurStor" },
+  "homepage": "https://www.surstor.net/#connect"
+}
