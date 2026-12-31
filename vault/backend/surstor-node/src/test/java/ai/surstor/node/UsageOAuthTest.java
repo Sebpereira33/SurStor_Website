@@ -326,27 +326,63 @@ class UsageOAuthTest {
             assertThrows(UsageOAuth.Failure.class, () -> oauth.register(reg, null));
         }
     }
+    static final String HOSTED = "https://claude.ai/api/mcp/auth_callback";
+    static final String LOCAL = "http://127.0.0.1:61307/callback";
+    static Map<String,Object> claudeRegistration() {
+        var registration = nativeRegistration(HOSTED);
+        registration.put("client_name", "Claude");
+        registration.remove("scope");
+        registration.put("logo_uri", "https://untrusted.example/logo");
+        return registration;
+    }
+    @Test void claudeRejectsOtherCallbacksAndPermissions() {
+        var oauth = new UsageOAuth(CONFIG, ORIGIN, "/vault");
+        for (var candidates : List.of(List.of(HOSTED + "?next=evil"), List.of(HOSTED + "#fragment"),
+                List.of(HOSTED, LOCAL), List.of(LOCAL), List.of(HOSTED.replace(".ai", ".ai.example")))) {
+            var reg = claudeRegistration();
+            reg.put("redirect_uris", candidates);
+            assertThrows(UsageOAuth.Failure.class, () -> oauth.register(reg, null));
+        }
+        for (var change : Map.of("scope", "vault", "response_types", List.of("token"),
+                "grant_types", List.of("client_credentials"), "token_endpoint_auth_method", "client_secret_basic").entrySet()) {
+            var reg = claudeRegistration();
+            reg.put(change.getKey(), change.getValue());
+            assertThrows(UsageOAuth.Failure.class, () -> oauth.register(reg, null));
+        }
+    }
     @Test void nativeCodeRefreshAndRevokeAreBoundToOneRegistration() throws Exception {
+        verifyPublicClient(nativeRegistration("http://127.0.0.1:45678/callback"), LOCAL, "Kimi Code");
+    }
+    @Test void claudeCodeExchangeRefreshAndRevokeAreBoundToOneRegistration() throws Exception {
+        verifyPublicClient(claudeRegistration(), HOSTED, "Claude");
+    }
+    private void verifyPublicClient(Map<String,Object> registration, String redirect, String name) throws Exception {
         try (var f = new Fixture()) {
-            String redirect = "http://127.0.0.1:61307/callback";
-            var registration = nativeRegistration("http://127.0.0.1:45678/callback");
             var client = f.oauth.register(registration, f.accounts);
             assertFalse(client.containsKey("client_secret"));
+            assertFalse(client.containsKey("logo_uri"));
+            assertEquals("usage:write", client.get("scope"));
             String id = (String) client.get("client_id");
             String other = (String) f.oauth.register(registration, f.accounts).get("client_id");
             assertNotEquals(id, other);
             var params = authorization();
             params.put("client_id", id);
             assertThrows(UsageOAuth.Failure.class, () -> f.oauth.begin(encoded(params), f.accounts));
+            boolean hosted = HOSTED.equals(redirect);
+            params.put("redirect_uri", hosted ? LOCAL : HOSTED);
+            assertThrows(UsageOAuth.Failure.class, () -> f.oauth.begin(encoded(params), f.accounts));
+            params.put("client_id", (hosted ? "kimi" : "claude") + id.substring(id.indexOf('.')));
+            assertThrows(UsageOAuth.Failure.class, () -> f.oauth.begin(encoded(params), f.accounts));
+            params.put("client_id", id);
             params.put("redirect_uri", redirect);
-            for (var change : Map.of("client_id", "kimi.v1." + binary(32) + id.substring(51),
+            for (var change : Map.of("client_id", id.substring(0, id.lastIndexOf('.') + 1) + binary(32),
                     "state", "", "code_challenge_method", "plain", "scope", "vault", "resource", ORIGIN).entrySet()) {
                 var bad = new HashMap<>(params); bad.put(change.getKey(), change.getValue());
                 assertThrows(UsageOAuth.Failure.class, () -> f.oauth.begin(encoded(bad), f.accounts));
             }
             String request = URI.create(f.oauth.begin(encoded(params), f.accounts)).getFragment().substring(6);
-            assertEquals(redirect, f.oauth.describe(request).get("loopback"));
-            assertEquals("Kimi Code", f.oauth.describe(request).get("clientName"));
+            assertEquals(hosted ? null : redirect, f.oauth.describe(request).get("loopback"));
+            assertEquals(name, f.oauth.describe(request).get("clientName"));
             var callback = URI.create(f.oauth.approve(request, f.accounts, f.user, binary(32)));
             assertTrue(callback.toString().startsWith(redirect + "?"));
             var body = token(UsageOAuth.form(callback.getRawQuery()).get("code"));
@@ -359,7 +395,7 @@ class UsageOAuthTest {
             assertThrows(UsageOAuth.Failure.class, () -> f.oauth.exchange(null, encoded(body), f.accounts));
             String access = (String) issued.get("access_token"), refresh = (String) issued.get("refresh_token");
             f.restart();
-            assertEquals("Kimi Code OAuth", f.accounts.listApiTokens(f.user).getFirst().name());
+            assertEquals(name + " OAuth", f.accounts.listApiTokens(f.user).getFirst().name());
             assertThrows(UsageOAuth.Failure.class, () -> f.refresh(refresh));
             var renew = new HashMap<>(Map.of("grant_type","refresh_token", "client_id",other,
                 "refresh_token",refresh, "resource",RESOURCE));
