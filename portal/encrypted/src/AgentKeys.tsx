@@ -20,6 +20,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   }}>{state === 'Copied' ? <Check size={15}/> : <Copy size={15}/>}{state || label}</button>;
 }
 
+const launchClaude = 'claude --plugin-url https://www.surstor.net/downloads/surstor-claude-code.zip';
 const remoteUrl = window.location.origin + '/vault/api/usage-mcp';
 const instruction = 'Run surstor_check_connection. When measured usage is available, call surstor_report_usage once per completed request. Use the same event ID and time for retries. Never estimate counts or send prompts, responses, paths or secrets. If counts are unavailable, tell me.';
 
@@ -37,6 +38,20 @@ function ChatGPTSetup() {
     <div className="agent-line"><pre>{check}</pre><CopyButton label="Copy check" text={check}/></div>
     <p>Connecting does not automatically log chats or count tokens. If ChatGPT has measured counts for a completed request, ask it to call <code>surstor_report_usage</code> once. Otherwise, import a usage file with real counts below. Never estimate tokens or send prompts, responses or secrets.</p>
     <p>After a report, open <strong>Usage</strong> and select <strong>Refresh</strong>. To disconnect, find <strong>ChatGPT OAuth</strong> under Active upload keys and select <strong>Revoke</strong>.</p>
+  </div>;
+}
+
+function ClaudeSetup() {
+  return <div className="agent-setup">
+    <h3>1. Enable the skill in Claude.ai</h3>
+    <p>Download <a href="https://www.surstor.net/downloads/surstor-usage.zip">surstor-usage.zip</a>. In Claude, open <strong>Customize → Skills</strong>, choose <strong>Upload skill</strong> and enable it. Skills require code execution and file creation.</p>
+    <h3>2. Connect your SurStor account</h3>
+    <p>In <strong>Customize → Connectors</strong>, add a custom connector named <strong>SurStor Usage</strong>. Use this server URL and leave the optional OAuth fields blank.</p>
+    <div className="agent-line"><pre>{remoteUrl}</pre><CopyButton label="Copy server URL" text={remoteUrl}/></div>
+    <p>Connect, sign in to SurStor and select <strong>Allow usage reporting</strong>. Revoke <strong>Claude OAuth</strong> here to disconnect.</p>
+    <h3>3. Test without uploading</h3>
+    <p>Ask “Check my SurStor connection without saving usage.” For a report, provide measured counts for one completed request and ask to preview it before uploading. Claude.ai may lack those counts.</p>
+    <p className="agent-privacy">SurStor encrypts reports on the server. The connector cannot read your Vault or track chats automatically. For local Claude Code sessions, choose Automatic.</p>
   </div>;
 }
 
@@ -71,7 +86,7 @@ function SimpleSetup() {
 }
 
 export function AgentKeys() {
-  const [mode, setMode] = useState<'simple' | 'chatgpt' | 'kimi' | 'automatic'>('simple');
+  const [mode, setMode] = useState<'simple' | 'chatgpt' | 'kimi' | 'claude' | 'automatic'>('simple');
   const simple = mode === 'simple';
   const [host, setHost] = useState<Host>('claude-code');
   const [name, setName] = useState('');
@@ -92,7 +107,7 @@ export function AgentKeys() {
   }, []);
   async function generate(e: FormEvent) {
     e.preventDefault();
-    if (mode === 'chatgpt' || mode === 'kimi') return;
+    if (mode === 'chatgpt' || mode === 'kimi' || mode === 'claude') return;
     setBusy(true); setError('');
     try {
       const vault = getVaultKeys();
@@ -119,18 +134,23 @@ export function AgentKeys() {
   }
   return <section className="agent-keys">
     <h2>Connect an agent</h2>
-    <p>Choose Kimi Code or ChatGPT for browser sign-in, Simple for clients that accept Bearer keys, or Automatic for Claude Code and Codex.</p>
+    <p>Choose Claude.ai, Kimi Code or ChatGPT for browser sign-in, Simple for clients that accept Bearer keys, or Automatic for Claude Code and Codex.</p>
     <div role="group" aria-label="Connection mode" className="agent-modes">
       <button type="button" aria-pressed={simple} disabled={busy || !!issued} onClick={() => { setMode('simple'); setError(''); }}>Simple<span>Bearer key</span></button>
       <button type="button" aria-pressed={mode === 'chatgpt'} disabled={busy || !!issued} onClick={() => { setMode('chatgpt'); setError(''); }}>ChatGPT<span>OAuth · Private pilot</span></button>
       <button type="button" aria-pressed={mode === 'kimi'} disabled={busy || !!issued} onClick={() => { setMode('kimi'); setError(''); }}>Kimi Code<span>OAuth</span></button>
+      <button type="button" aria-pressed={mode === 'claude'} disabled={busy || !!issued} onClick={() => { setMode('claude'); setError(''); }}>Claude.ai<span>OAuth</span></button>
       <button type="button" aria-pressed={mode === 'automatic'} disabled={busy || !!issued} onClick={() => { setMode('automatic'); setError(''); }}>Automatic<span>Local connector</span></button>
     </div>
-    {mode === 'chatgpt' ? <ChatGPTSetup/> : mode === 'kimi' ? <KimiSetup/> : <>
+    {mode === 'chatgpt' ? <ChatGPTSetup/> : mode === 'kimi' ? <KimiSetup/> : mode === 'claude' ? <ClaudeSetup/> : <>
     {simple ? <>
       <p>Use a remote MCP server and a Bearer key. Your agent must have access to real token counts and call the reporting tool. Connecting alone won’t measure usage.</p>
       <p className="agent-privacy">Simple mode sends usage metadata over HTTPS to Softa, where the server reads and encrypts it before storage. Choose Automatic for on-device encryption.</p>
     </> : <p>Collect usage automatically in Claude Code or Codex. Other tools can report through local MCP. The connector encrypts each record on your device.</p>}
+    {!simple && host === 'claude-code' && <div className="agent-setup">
+      <p>For guided setup, run this command in a terminal, then enter <code>/surstor:setup</code> in Claude Code. The plugin loads for one session. The local connector stays active until you remove its hooks.</p>
+      <div className="agent-line"><pre>{launchClaude}</pre><CopyButton label="Copy launch command" text={launchClaude}/></div>
+    </div>}
     <p>Use a separate key for each device and mode. Each key can upload for 30 days. It cannot read history or change your account.</p>
     <form onSubmit={generate}>
       {!simple && <label>Tool<select value={host} onChange={e => setHost(e.target.value as Host)}>
